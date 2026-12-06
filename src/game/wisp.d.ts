@@ -26,3 +26,10 @@ export function getWispNextPosition(
 
 export function canWispHit(wisp: WispState, playerId: string, now: number, cooldownMs: number): boolean;
 export function recordWispHit(wisp: WispState, playerId: string, now: number): WispState;
+
+export function findNearestWispNoise(
+  noiseEvents: Array<{ x: number; y: number; intensity?: number; createdAt?: number; expiresAt: number }> | null | undefined,
+  x: number,
+  y: number,
+  now: number
+): { x: number; y: number; intensity: number; createdAt: number; expiresAt: number } | null;
