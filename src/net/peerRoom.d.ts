@@ -18,6 +18,13 @@ export interface PeerRoomCallbacks {
     sequence: number;
     keys: Required<InputKeys>;
   }) => void;
+  onAbility?: (ability: {
+    playerId: string;
+    role: "explorer" | "entity";
+    sequence: number;
+    ability: "barricade";
+    target: { x: number; y: number };
+  }) => void;
   onSnapshot?: (snapshot: Record<string, unknown>) => void;
 }
 
@@ -43,6 +50,7 @@ export class PeerRoom {
   setCallbacks(callbacks?: PeerRoomCallbacks): void;
   getPlayers(): PeerRoomPlayer[];
   sendInput(keys: InputKeys): boolean;
+  sendAbility(ability: "barricade", target: { x: number; y: number }): boolean;
   broadcastSnapshot(state: Record<string, unknown>): number;
   close(): void;
 }
