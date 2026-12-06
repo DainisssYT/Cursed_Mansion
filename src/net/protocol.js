@@ -78,6 +78,38 @@ export function isValidInputMessage(message) {
   return INPUT_KEYS.every((key) => typeof message.keys[key] === "boolean");
 }
 
+export function createAbilityMessage(sequence, ability, target = {}) {
+  if (!Number.isSafeInteger(sequence) || sequence < 0) return null;
+  if (ability !== "barricade") return null;
+  if (!Number.isFinite(target.x) || !Number.isFinite(target.y)) return null;
+  return {
+    version: NETWORK_PROTOCOL_VERSION,
+    type: "ability",
+    sequence,
+    ability,
+    targetX: target.x,
+    targetY: target.y
+  };
+}
+
+export function isValidAbilityMessage(message) {
+  return Boolean(
+    message &&
+    typeof message === "object" &&
+    !Array.isArray(message) &&
+    message.version === NETWORK_PROTOCOL_VERSION &&
+    message.type === "ability" &&
+    Object.keys(message).every((key) =>
+      ["version", "type", "sequence", "ability", "targetX", "targetY"].includes(key)
+    ) &&
+    Number.isSafeInteger(message.sequence) &&
+    message.sequence >= 0 &&
+    message.ability === "barricade" &&
+    Number.isFinite(message.targetX) &&
+    Number.isFinite(message.targetY)
+  );
+}
+
 export function isValidJoinMessage(message) {
   return Boolean(
     message &&
@@ -153,10 +185,10 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
     snapshot.discoveredRooms = Array.isArray(state.discoveredRooms)
       ? state.discoveredRooms.filter((id) => typeof id === "string" || Number.isInteger(id))
       : [];
-    snapshot.visibleThreats = pickList(state.visibleThreats, ["id", "kind", "x", "y", "state", "expiresAt", "dx", "dy", "length", "width", "warningEndsAt", "chargeEndsAt"]);
+    snapshot.visibleThreats = pickList(state.visibleThreats, ["id", "kind", "x", "y", "state", "expiresAt", "dx", "dy", "length", "width", "height", "orientation", "doorId", "warningEndsAt", "chargeEndsAt"]);
   } else {
     snapshot.temporarySpots = pickList(state.temporarySpots, ["id", "x", "y", "expiresAt"]);
-    snapshot.entityResources = pick(state.entityResources, ["influence", "influenceCap", "dread", "wispCooldownMsRemaining", "hauntedFurnitureCooldownMsRemaining"]);
+    snapshot.entityResources = pick(state.entityResources, ["influence", "influenceCap", "dread", "wispCooldownMsRemaining", "hauntedFurnitureCooldownMsRemaining", "barricadeCooldownMsRemaining"]);
     snapshot.gameEnded = state.gameEnded === true;
   }
 
