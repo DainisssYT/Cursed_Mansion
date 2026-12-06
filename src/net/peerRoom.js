@@ -1,10 +1,12 @@
 import {
   NETWORK_PROTOCOL_VERSION,
   assignAvailableRole,
+  createAbilityMessage,
   createInputMessage,
   createJoinMessage,
   createRoleFilteredSnapshot,
   generateRoomCode,
+  isValidAbilityMessage,
   isValidInputMessage,
   isValidJoinMessage,
   normalizeRoomCode,
@@ -97,6 +99,7 @@ export class PeerRoom {
     this.players = new Map([[this.localPlayer.id, this.localPlayer]]);
     this.connection = options.connection ?? null;
     this.inputSequence = 0;
+    this.abilitySequence = 0;
     this.closed = false;
   }
 
@@ -219,6 +222,7 @@ export class PeerRoom {
 
     let acceptedPlayer = null;
     let lastInputSequence = -1;
+    let lastAbilitySequence = -1;
 
     connection.on("data", (message) => {
       if (!acceptedPlayer) {
@@ -265,14 +269,29 @@ export class PeerRoom {
         return;
       }
 
-      if (!isValidInputMessage(message) || message.sequence <= lastInputSequence) return;
-      lastInputSequence = message.sequence;
-      this.callbacks.onInput?.({
-        playerId: acceptedPlayer.id,
-        role: acceptedPlayer.role,
-        sequence: message.sequence,
-        keys: { ...message.keys }
-      });
+      if (isValidInputMessage(message)) {
+        if (message.sequence <= lastInputSequence) return;
+        lastInputSequence = message.sequence;
+        this.callbacks.onInput?.({
+          playerId: acceptedPlayer.id,
+          role: acceptedPlayer.role,
+          sequence: message.sequence,
+          keys: { ...message.keys }
+        });
+        return;
+      }
+
+      if (isValidAbilityMessage(message)) {
+        if (message.sequence <= lastAbilitySequence) return;
+        lastAbilitySequence = message.sequence;
+        this.callbacks.onAbility?.({
+          playerId: acceptedPlayer.id,
+          role: acceptedPlayer.role,
+          sequence: message.sequence,
+          ability: message.ability,
+          target: { x: message.targetX, y: message.targetY }
+        });
+      }
     });
 
     connection.on("close", () => {
@@ -303,6 +322,20 @@ export class PeerRoom {
     const message = createInputMessage(this.inputSequence, keys);
     if (!message) return false;
     this.inputSequence += 1;
+    this.connection.send(message);
+    return true;
+  }
+
+  sendAbility(ability, target) {
+    if (
+      this.isHost ||
+      this.closed ||
+      this.localPlayer.role !== "entity" ||
+      !this.connection?.open
+    ) return false;
+    const message = createAbilityMessage(this.abilitySequence, ability, target);
+    if (!message) return false;
+    this.abilitySequence += 1;
     this.connection.send(message);
     return true;
   }
