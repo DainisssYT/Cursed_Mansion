@@ -1336,6 +1336,11 @@ test("haunted furniture uses plan balance and only damages through a visible, un
   assert.ok(balance.includes("hauntedFurnitureDamage: 30"));
   assert.ok(balance.includes("hauntedFurnitureKnockback: 56"));
   assert.ok(scene.includes("isPointBlockedByWalls(attack.x, attack.y, x, y, walls)"));
+  const graphicStart = scene.indexOf("private updateHauntedFurnitureGraphic(time: number): void");
+  const graphicEnd = scene.indexOf("private updateEntityWispGraphic", graphicStart);
+  const graphic = scene.slice(graphicStart, graphicEnd);
+  assert.ok(graphic.includes("isPointBlockedByWalls(this.player.x, this.player.y, x, y, walls)"));
+  assert.ok(graphic.includes("this.isInsideFlashlight(x, y)"));
   assert.ok(scene.includes("attack.hitPlayerIds.push(playerId)"));
   assert.ok(scene.includes("this.applyLocalDamage(BALANCE.entity.hauntedFurnitureDamage, \"haunted furniture\")"));
   assert.ok(scene.includes("this.applyRemoteDamage(remote, BALANCE.entity.hauntedFurnitureDamage, \"haunted furniture\")"));
