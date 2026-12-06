@@ -404,6 +404,12 @@ test("PeerJS host and guest establish a room and exchange host-authoritative inp
   assert.deepEqual(inputs[0].keys.sprint, true);
   assert.equal("x" in inputs[0], false);
 
+  // The host ignores duplicate sequence numbers and any client attempt to
+  // smuggle an authoritative position into an input message.
+  guest.connection.send(createInputMessage(0, { down: true }));
+  guest.connection.send({ ...createInputMessage(1, { left: true }), x: 900, y: 700 });
+  assert.equal(inputs.length, 1);
+
   const state = {
     sequence: 1,
     serverTime: 100,
