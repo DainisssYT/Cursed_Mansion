@@ -248,7 +248,7 @@ test("exhausted sprint stays locked until stamina recovers to at least ten perce
 test("carried loot stays visible at the player's position and G drops it back into the world", async () => {
   const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
   assert.ok(source.includes("drop: Phaser.Input.Keyboard.KeyCodes.G"));
-  assert.ok(source.includes("!networkClient && Phaser.Input.Keyboard.JustDown(this.keys.drop)"));
+  assert.ok(source.includes("if (!networkClient && this.lifeState === LIFE_STATES.ALIVE)"));
   assert.ok(source.includes("private updateCarriedLootVisual(): void"));
   assert.ok(source.includes("this.player.x + Math.cos(this.flashlightAngle) * carryOffset + 2"));
   assert.ok(source.includes("private dropCarried(): void"));
@@ -338,7 +338,8 @@ test("network join and input messages are versioned and contain requests, not au
   assert.deepEqual(input.keys, {
     up: true, down: false, left: false, right: false,
     sneak: false, sprint: true, interact: false, drop: true,
-    flashlight: false, map: false, buy: false, entityPulse: false
+    flashlight: false, map: false, buy: false, entityPulse: false,
+    revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false
   });
   assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
   assert.equal(isValidInputMessage({
@@ -562,7 +563,7 @@ test("host turns remote walking and sprinting into distinct noise strengths", as
   const end = source.indexOf("private receiveNetworkSnapshot", start);
   assert.ok(start >= 0 && end > start);
   const method = source.slice(start, end);
-  assert.ok(method.includes("if (moving && !sneaking && time >= remote.nextNoiseAt)"));
+  assert.ok(method.includes("if (moving && !respawning && !stunned && time >= remote.nextNoiseAt)"));
   assert.ok(method.includes("intensity: sprinting ? 3 : 1"));
   assert.ok(method.includes("this.noiseEvents.push({"));
   assert.ok(method.includes("remote.nextNoiseAt = time + (sprinting ? 350 : 650)"));
@@ -582,11 +583,17 @@ test("network action keys are transmitted and rising edges only trigger each act
   assert.ok(protocol.includes('"buy"'));
 
   const first = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {});
-  assert.deepEqual(first, { interact: true, drop: true, buy: false, entityPulse: false });
+  assert.deepEqual(first, {
+    interact: true, drop: true, buy: false, entityPulse: false,
+    medkit: false, buyBandage: false, buyMedkit: false
+  });
   const held = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {
     interact: true, drop: true, buy: false
   });
-  assert.deepEqual(held, { interact: false, drop: false, buy: false, entityPulse: false });
+  assert.deepEqual(held, {
+    interact: false, drop: false, buy: false, entityPulse: false,
+    medkit: false, buyBandage: false, buyMedkit: false
+  });
 });
 
 test("shared loot cannot be claimed, dropped, or secured by a different Explorer", () => {
@@ -688,7 +695,7 @@ test("Explorer HUD stays screen-anchored and shows HP and stamina bars", async (
   const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
   assert.ok(source.includes("this.hudPanel = this.add.graphics().setScrollFactor(0)"));
   assert.ok(source.includes("this.hudBars = this.add.graphics().setScrollFactor(0)"));
-  assert.ok(source.includes("this.hudHealthText.setText(\"HP  \""));
+  assert.ok(source.includes("const healthLabel = this.lifeState === LIFE_STATES.ALIVE"));
   assert.ok(source.includes("this.hudStaminaText.setText(\"STAMINA  \""));
   assert.ok(source.includes("private layoutHud(width: number, height: number): void"));
   assert.ok(source.includes("this.layoutHud(size.width, size.height)"));
@@ -989,7 +996,7 @@ test("bandages and medkits heal only living Explorers and never revive a downed 
     reviveHealth: 40,
     reviveProtectionMs: 3_000
   };
-  let state = damageHealth(createHealthState(100), 70, rules).state;
+  let state = damageHealth(createHealthState(100), 100, rules).state;
   let heal = healHealthState(state, 60, 100);
   assert.equal(heal.healed, 0);
   assert.equal(heal.state.lifeState, LIFE_STATES.DOWNED);
@@ -1109,7 +1116,7 @@ test("van healing, respawn and revive protection are integrated into the host si
   assert.ok(source.includes("BALANCE.explorer.vanHealPerSecond * delta / 1000"));
   assert.ok(source.includes("this.player.setPosition(this.vanX, this.vanY + 8)"));
   assert.ok(source.includes("this.emitNoiseAt(actorX, actorY, 4)"));
-  assert.ok(source.includes("reviveProtectionMs"));
+  assert.ok(source.includes("reviveHealthState(targetState, BALANCE.explorer)"));
 });
 
 test("Explorer HUD and prompts show medical inventory, downed timers, and revive/shop keys", async () => {
