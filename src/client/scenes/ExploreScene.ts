@@ -70,6 +70,11 @@ export class ExploreScene extends Phaser.Scene {
   private loot: LootObject[] = [];
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private hud!: Phaser.GameObjects.Text;
+  private hudHealthText!: Phaser.GameObjects.Text;
+  private hudStaminaText!: Phaser.GameObjects.Text;
+  private hudPanel!: Phaser.GameObjects.Graphics;
+  private hudBars!: Phaser.GameObjects.Graphics;
+  private health = 100;
   private prompt!: Phaser.GameObjects.Text;
   private message!: Phaser.GameObjects.Text;
   private mapGraphic!: Phaser.GameObjects.Graphics;
@@ -165,6 +170,7 @@ export class ExploreScene extends Phaser.Scene {
     this.flashlightOn = true;
     this.gateUnlocked = false;
     this.money = 0;
+    this.health = 100;
     this.stamina = 100;
     this.sprintLocked = false;
     this.carried = null;
@@ -251,14 +257,25 @@ export class ExploreScene extends Phaser.Scene {
     this.updateFlashlight();
     this.redrawFog(0);
 
-    this.hud = this.addReadableText(18, 14, "", {
+    this.hudPanel = this.add.graphics().setScrollFactor(0).setDepth(498);
+    this.hudBars = this.add.graphics().setScrollFactor(0).setDepth(501);
+    this.hud = this.addReadableText(0, 0, "", {
       fontFamily: "Arial, sans-serif",
-      fontSize: "15px",
+      fontSize: "13px",
       color: "#f0e2c9",
-      backgroundColor: "#101116cc",
-      padding: { x: 10, y: 8 },
-      lineSpacing: 5
+      lineSpacing: 3
     }).setScrollFactor(0).setDepth(500);
+    this.hudHealthText = this.addReadableText(0, 0, "", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "11px",
+      color: "#e5b3aa"
+    }).setScrollFactor(0).setDepth(502);
+    this.hudStaminaText = this.addReadableText(0, 0, "", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "11px",
+      color: "#e7d09d"
+    }).setScrollFactor(0).setDepth(502);
+    this.layoutHud(this.scale.width, this.scale.height);
 
     this.prompt = this.addReadableText(this.scale.width / 2, this.scale.height - 44, "", {
       fontFamily: "Arial, sans-serif",
@@ -287,9 +304,10 @@ export class ExploreScene extends Phaser.Scene {
     this.refreshMap();
 
     this.scale.on("resize", (size: Phaser.Structs.Size) => {
-      this.prompt.setPosition(size.width / 2, size.height - 44);
+      this.layoutHud(size.width, size.height);
+      this.prompt.setPosition(size.width / 2, size.height - 36);
       this.message.setPosition(size.width / 2, size.height * 0.23);
-      this.mapLabel.setPosition(size.width - 190, 18);
+      this.mapLabel.setPosition(size.width - 150, 18);
     });
 
     this.setupNetworkRoom();
@@ -719,6 +737,7 @@ export class ExploreScene extends Phaser.Scene {
       stamina: 100,
       sprintLocked: false,
       lastMode: "Walking",
+      health: 100,
       targetX: x,
       targetY: y,
       nextNoiseAt: 0
@@ -928,6 +947,7 @@ export class ExploreScene extends Phaser.Scene {
       const carryingId = typeof player.carryingId === "string" ? player.carryingId : undefined;
       if (playerId === this.networkRoom.localPlayer.id) {
         this.localNetworkTarget = { x, y };
+        if (Number.isFinite(player.health)) this.health = Phaser.Math.Clamp(Number(player.health), 0, 100);
         if (Number.isFinite(player.stamina)) this.stamina = Number(player.stamina);
         this.carried = this.findLootById(carryingId);
         if (this.carried) this.carried.carrierId = playerId;
@@ -940,6 +960,7 @@ export class ExploreScene extends Phaser.Scene {
       remote.displayName = String(player.name ?? remote.displayName);
       remote.targetX = x;
       remote.targetY = y;
+      if (Number.isFinite(player.health)) remote.health = Number(player.health);
       if (Number.isFinite(player.stamina)) remote.stamina = Number(player.stamina);
       if (typeof player.status === "string") remote.lastMode = player.status;
       remote.carriedItemId = carryingId;
@@ -996,7 +1017,7 @@ export class ExploreScene extends Phaser.Scene {
       name: this.networkRoom.localPlayer.displayName,
       x: this.player.x,
       y: this.player.y,
-      health: 100,
+      health: this.health,
       stamina: this.stamina,
       status: this.lastMode,
       carryingId: this.carried?.id
@@ -1008,7 +1029,7 @@ export class ExploreScene extends Phaser.Scene {
         name: remote.displayName,
         x: remote.sprite.x,
         y: remote.sprite.y,
-        health: 100,
+        health: remote.health,
         stamina: remote.stamina,
         status: remote.lastMode,
         carryingId: remote.carriedItemId
@@ -1584,23 +1605,70 @@ export class ExploreScene extends Phaser.Scene {
     this.mapGraphic.fillCircle(vanMapX, startY + boardHeight + 19, 3);
   }
 
+  private layoutHud(width: number, height: number): void {
+    const compact = width < 430;
+    const panelWidth = Math.max(210, Math.min(compact ? width - 20 : 284, width - 20));
+    const panelHeight = 142;
+    const x = 10;
+    const y = 10;
+
+    this.hudPanel.clear();
+    this.hudPanel.fillStyle(0x101116, 0.9);
+    this.hudPanel.fillRoundedRect(x, y, panelWidth, panelHeight, 8);
+    this.hudPanel.lineStyle(1, 0x9b8668, 0.65);
+    this.hudPanel.strokeRoundedRect(x, y, panelWidth, panelHeight, 8);
+
+    this.hud.setPosition(x + 12, y + 9);
+    this.hud.setFontSize(compact ? 11 : 13);
+    this.hud.setWordWrapWidth(panelWidth - 24);
+    this.hudHealthText.setPosition(x + 12, y + 83);
+    this.hudStaminaText.setPosition(x + 12, y + 111);
+    this.drawHudBars(panelWidth, x, y);
+  }
+
+  private drawHudBars(panelWidth: number, x: number, y: number): void {
+    const barX = x + (panelWidth < 250 ? 80 : 90);
+    const barWidth = panelWidth - (barX - x) - 14;
+    const barHeight = 8;
+    this.hudBars.clear();
+
+    this.hudBars.fillStyle(0x3a292b, 1);
+    this.hudBars.fillRoundedRect(barX, y + 85, barWidth, barHeight, 4);
+    this.hudBars.fillStyle(0xb65e59, 1);
+    this.hudBars.fillRoundedRect(
+      barX, y + 85,
+      Math.max(0, barWidth * Phaser.Math.Clamp(this.health / 100, 0, 1)),
+      barHeight, 4
+    );
+
+    this.hudBars.fillStyle(0x38342b, 1);
+    this.hudBars.fillRoundedRect(barX, y + 113, barWidth, barHeight, 4);
+    this.hudBars.fillStyle(0xd0a75c, 1);
+    this.hudBars.fillRoundedRect(
+      barX, y + 113,
+      Math.max(0, barWidth * Phaser.Math.Clamp(this.stamina / 100, 0, 1)),
+      barHeight, 4
+    );
+  }
+
   private updateHud(): void {
     const seconds = Math.ceil(this.remainingMs / 1000);
     const minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
     const remainder = (seconds % 60).toString().padStart(2, "0");
     const relics = this.loot.filter((item) => item.kind === "relic" && item.state === "secured").length;
     const carriedName = this.carried ? this.carried.name : "Nothing";
-    const staminaBlocks = Math.round(this.stamina / 10);
-    const bar = "█".repeat(staminaBlocks) + "░".repeat(10 - staminaBlocks);
     this.hud.setText(
       "THE MANSION  ·  " + minutes + ":" + remainder +
       "\nMONEY  $" + this.money + "     RELICS  " + relics + "/" + BALANCE.round.relicsToSecure +
       "\nCARRYING  " + carriedName +
-      "\nSTAMINA  " + bar + "   " + this.lastMode.toUpperCase() +
       (this.networkRoom
         ? "\nONLINE  " + this.networkRoom.roomCode + "   " + this.networkPlayerCount + "/4 EXPLORERS"
         : "")
     );
+    this.hudHealthText.setText("HP  " + Math.round(this.health) + "/100");
+    this.hudStaminaText.setText("STAMINA  " + Math.round(this.stamina) + "%  ·  " + this.lastMode.toUpperCase());
+    const panelWidth = Math.max(210, Math.min(this.scale.width < 430 ? this.scale.width - 20 : 284, this.scale.width - 20));
+    this.drawHudBars(panelWidth, 10, 10);
   }
 
   private showMessage(text: string, durationMs: number): void {
