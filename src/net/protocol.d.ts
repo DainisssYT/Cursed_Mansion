@@ -25,6 +25,7 @@ export interface InputKeys {
   buyBandage?: boolean;
   buyMedkit?: boolean;
   summonWisp?: boolean;
+  hauntFurniture?: boolean;
 }
 
 export interface NetworkInputMessage {
