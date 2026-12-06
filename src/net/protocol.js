@@ -156,7 +156,7 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
     snapshot.visibleThreats = pickList(state.visibleThreats, ["id", "kind", "x", "y", "state", "expiresAt", "dx", "dy", "length", "width", "warningEndsAt", "chargeEndsAt"]);
   } else {
     snapshot.temporarySpots = pickList(state.temporarySpots, ["id", "x", "y", "expiresAt"]);
-    snapshot.entityResources = pick(state.entityResources, ["influence", "influenceCap", "dread", "wispCooldownMsRemaining", "hauntedFurnitureCooldownMsRemaining"]);
+    snapshot.entityResources = pick(state.entityResources, ["influence", "influenceCap", "dread", "dreadEarned", "lingeringEcho", "wispHaste", "hauntReach", "wispCooldownMsRemaining", "hauntedFurnitureCooldownMsRemaining"]);
     snapshot.gameEnded = state.gameEnded === true;
   }
 
