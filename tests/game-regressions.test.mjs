@@ -445,3 +445,46 @@ test("PeerJS rooms reject a second Entity role instead of silently assigning it"
   assert.equal(host.getPlayers().length, 1);
   host.close();
 });
+
+
+test("PeerJS broadcasts an Entity-specific snapshot without Explorer coordinates", async () => {
+  FakePeer.peers.clear();
+  const host = await PeerRoom.createHost({
+    role: ROLES.EXPLORER,
+    displayName: "Explorer",
+    peerFactory: (id) => new FakePeer(id),
+    codeFactory: () => "QRTV"
+  });
+  const snapshots = [];
+  const entity = await PeerRoom.join({
+    roomCode: host.roomCode,
+    role: ROLES.ENTITY,
+    displayName: "Entity",
+    peerFactory: (id) => new FakePeer(id),
+    callbacks: { onSnapshot: (snapshot) => snapshots.push(snapshot) }
+  });
+
+  host.broadcastSnapshot({
+    sequence: 2,
+    serverTime: 500,
+    remainingMs: 200_000,
+    rooms: [{ id: "room-1", row: 0, column: 0 }],
+    players: [{ id: "explorer-1", x: 320, y: 180, health: 100 }],
+    noiseDots: [{ id: "noise-1", x: 325, y: 185, intensity: 3, expiresAt: 900 }],
+    temporarySpots: [{ id: "spot-1", x: 320, y: 180, expiresAt: 1_500 }],
+    entityResources: { influence: 30, influenceCap: 100, dread: 5 }
+  });
+
+  assert.equal(snapshots.length, 1);
+  assert.equal("players" in snapshots[0], false);
+  assert.equal("loot" in snapshots[0], false);
+  assert.deepEqual(snapshots[0].noiseDots, [
+    { id: "noise-1", x: 325, y: 185, intensity: 3, expiresAt: 900 }
+  ]);
+  assert.deepEqual(snapshots[0].temporarySpots, [
+    { id: "spot-1", x: 320, y: 180, expiresAt: 1_500 }
+  ]);
+
+  entity.close();
+  host.close();
+});
