@@ -896,6 +896,29 @@ export class ExploreScene extends Phaser.Scene {
     if (!Number.isSafeInteger(sequence) || sequence <= this.networkSnapshotSequence) return;
     this.networkSnapshotSequence = sequence;
 
+    if (Number.isFinite(snapshot.teamMoney)) this.money = Math.max(0, Number(snapshot.teamMoney));
+    if (snapshot.gateUnlocked === true && !this.gateUnlocked) this.applyGateUnlocked();
+
+    if (Array.isArray(snapshot.loot)) {
+      const knownLoot = new Map(this.loot.map((item) => [item.id, item]));
+      for (const rawItem of snapshot.loot as Array<Record<string, unknown>>) {
+        if (typeof rawItem.id !== "string") continue;
+        const item = knownLoot.get(rawItem.id);
+        if (!item) continue;
+        if (Number.isFinite(rawItem.x)) item.x = Number(rawItem.x);
+        if (Number.isFinite(rawItem.y)) item.y = Number(rawItem.y);
+        if (rawItem.state === "world" || rawItem.state === "carried" || rawItem.state === "secured") {
+          item.state = rawItem.state;
+        }
+        item.carrierId = typeof rawItem.carrierId === "string" ? rawItem.carrierId : undefined;
+        if (item.state === "world") {
+          item.sprite.setPosition(item.x, item.y + 22);
+        } else if (item.state === "secured") {
+          item.sprite.setVisible(false);
+        }
+      }
+    }
+
     const players = Array.isArray(snapshot.players) ? snapshot.players as Array<Record<string, unknown>> : [];
     const visiblePlayerIds = new Set<string>();
     for (const player of players) {
@@ -903,9 +926,12 @@ export class ExploreScene extends Phaser.Scene {
       const playerId = player.id;
       const x = Number(player.x);
       const y = Number(player.y);
+      const carryingId = typeof player.carryingId === "string" ? player.carryingId : undefined;
       if (playerId === this.networkRoom.localPlayer.id) {
         this.localNetworkTarget = { x, y };
         if (Number.isFinite(player.stamina)) this.stamina = Number(player.stamina);
+        this.carried = this.findLootById(carryingId);
+        if (this.carried) this.carried.carrierId = playerId;
         continue;
       }
 
@@ -917,6 +943,7 @@ export class ExploreScene extends Phaser.Scene {
       remote.targetY = y;
       if (Number.isFinite(player.stamina)) remote.stamina = Number(player.stamina);
       if (typeof player.status === "string") remote.lastMode = player.status;
+      remote.carriedItemId = carryingId;
     }
 
     for (const [playerId, remote] of this.remotePlayers) {
@@ -969,7 +996,8 @@ export class ExploreScene extends Phaser.Scene {
       y: this.player.y,
       health: 100,
       stamina: this.stamina,
-      status: this.lastMode
+      status: this.lastMode,
+      carryingId: this.carried?.id
     }];
 
     for (const remote of this.remotePlayers.values()) {
@@ -980,7 +1008,8 @@ export class ExploreScene extends Phaser.Scene {
         y: remote.sprite.y,
         health: 100,
         stamina: remote.stamina,
-        status: remote.lastMode
+        status: remote.lastMode,
+        carryingId: remote.carriedItemId
       });
     }
 
@@ -1002,8 +1031,12 @@ export class ExploreScene extends Phaser.Scene {
         x: item.x,
         y: item.y,
         kind: item.kind,
-        state: item.state
+        state: item.state,
+        carrierId: item.carrierId
       })),
+      teamMoney: this.money,
+      gateUnlocked: this.gateUnlocked,
+      securedRelics: this.loot.filter((item) => item.kind === "relic" && item.state === "secured").length,
       discoveredRooms: [...this.exploredRooms],
       visibleThreats: []
     });
@@ -1241,11 +1274,40 @@ export class ExploreScene extends Phaser.Scene {
       .setVisible(true);
   }
 
+  private updateNetworkCarriedLootVisual(item: LootObject): void {
+    const carrierId = item.carrierId;
+    if (!carrierId || !this.networkRoom) {
+      item.sprite.setVisible(false);
+      return;
+    }
+
+    let carrier: Phaser.GameObjects.Sprite | Phaser.Physics.Arcade.Sprite | null = null;
+    if (carrierId === this.networkRoom.localPlayer.id) {
+      carrier = this.player;
+    } else {
+      carrier = this.remotePlayers.get(carrierId)?.sprite ?? null;
+    }
+    if (!carrier) {
+      item.sprite.setVisible(false);
+      return;
+    }
+
+    item.x = carrier.x;
+    item.y = carrier.y;
+    item.sprite
+      .setPosition(carrier.x + 2, carrier.y - 10)
+      .setScale(item.kind === "relic" ? 0.56 : 0.5)
+      .setDepth(62)
+      .setAlpha(1)
+      .setVisible(carrier.visible);
+  }
+
   private updateLootVisibility(): void {
     const walls = this.getVisionWallBounds();
     for (const item of this.loot) {
       if (item.state === "carried") {
         if (item === this.carried) this.updateCarriedLootVisual();
+        else if (this.networkRoom && item.carrierId) this.updateNetworkCarriedLootVisual(item);
         else item.sprite.setVisible(false);
         continue;
       }
