@@ -1,0 +1,9 @@
+{
+  "image": "interior_tilemap.png",
+  "width": 458,
+  "height": 305,
+  "tileSize": 16,
+  "spacing": 1,
+  "columns": 27,
+  "rows": 18
+}
