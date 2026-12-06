@@ -16,8 +16,22 @@ export const BALANCE = {
     sneakSpeed: 60,
     walkSpeed: 120,
     sprintSpeed: 190,
+    downedCrawlSpeed: 34,
     staminaSeconds: 4,
     staminaRecoverySeconds: 6,
+    maxHealth: 100,
+    downedDurationMs: 40_000,
+    bleedoutRespawnDelayMs: 20_000,
+    bleedoutRespawnHealth: 50,
+    reviveHealth: 40,
+    reviveChannelMs: 4_000,
+    reviveProtectionMs: 3_000,
+    reviveRange: 72,
+    bandageHeal: 30,
+    bandageChannelMs: 2_500,
+    bandageRange: 72,
+    medkitHeal: 60,
+    vanHealPerSecond: 5,
     flashlightRange: 220,
     flashlightAngleDegrees: 70
   },
@@ -35,13 +49,19 @@ export const BALANCE = {
     gateKeyPrice: 250,
     relicsToSecure: 2
   },
+  shop: {
+    bandagePrice: 30,
+    medkitPrice: 90
+  },
   entity: {
-    startingInfluence: 100,
+    startingInfluence: 30,
     influenceCap: 100,
     influenceRegenPerSecond: 2,
     echoPulseCost: 30,
     echoPulseDurationMs: 3000,
-    dreadGainIntervalMs: 30000
+    dreadGainIntervalMs: 5000,
+    dreadOnExplorerHit: 8,
+    dreadOnExplorerDowned: 25
   },
   audio: {
     footstepVolume: 0.1,
