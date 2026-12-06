@@ -203,6 +203,10 @@ export class PeerRoom {
     }
   }
 
+  setCallbacks(callbacks = {}) {
+    this.callbacks = { ...this.callbacks, ...callbacks };
+  }
+
   getPlayers() {
     return [...this.players.values()].map((player) => ({ ...player }));
   }
