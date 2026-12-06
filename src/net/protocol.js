@@ -143,6 +143,8 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
     snapshot.teamMoney = Number.isFinite(state.teamMoney) ? Math.max(0, state.teamMoney) : 0;
     snapshot.gateUnlocked = state.gateUnlocked === true;
     snapshot.securedRelics = Number.isInteger(state.securedRelics) ? Math.max(0, state.securedRelics) : 0;
+    snapshot.gameEnded = state.gameEnded === true;
+    snapshot.explorersWon = state.explorersWon === true;
     snapshot.discoveredRooms = Array.isArray(state.discoveredRooms)
       ? state.discoveredRooms.filter((id) => typeof id === "string" || Number.isInteger(id))
       : [];
