@@ -236,7 +236,7 @@ test("exhausted sprint stays locked until stamina recovers to at least ten perce
 test("carried loot stays visible at the player's position and G drops it back into the world", async () => {
   const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
   assert.ok(source.includes("drop: Phaser.Input.Keyboard.KeyCodes.G"));
-  assert.ok(source.includes("if (Phaser.Input.Keyboard.JustDown(this.keys.drop)) this.dropCarried();"));
+  assert.ok(source.includes("!networkClient && Phaser.Input.Keyboard.JustDown(this.keys.drop)"));
   assert.ok(source.includes("private updateCarriedLootVisual(): void"));
   assert.ok(source.includes("this.player.x + Math.cos(this.flashlightAngle) * carryOffset + 2"));
   assert.ok(source.includes("private dropCarried(): void"));
