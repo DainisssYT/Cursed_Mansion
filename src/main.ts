@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { MenuScene } from "./client/scenes/MenuScene";
 import { ExploreScene } from "./client/scenes/ExploreScene";
+import { NetworkLobbyScene } from "./client/scenes/NetworkLobbyScene";
 
 // Some browser-level shortcuts overlap with the game's WASD controls
 // (Ctrl+W closes a tab, Ctrl+D bookmarks, Ctrl+S saves, Ctrl+R reloads).
@@ -12,7 +13,7 @@ const gameKeyCodes = new Set([
   "KeyW", "KeyA", "KeyS", "KeyD",
   "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
   "ShiftLeft", "ShiftRight",
-  "KeyE", "KeyF", "KeyM", "KeyB", "KeyR", "KeyC"
+  "KeyE", "KeyF", "KeyM", "KeyB", "KeyR", "KeyC", "KeyG"
 ]);
 
 const preventBrowserGameShortcuts = (event: KeyboardEvent): void => {
@@ -50,7 +51,7 @@ const game = new Phaser.Game({
     mouse: true,
     touch: true
   },
-  scene: [MenuScene, ExploreScene]
+  scene: [MenuScene, NetworkLobbyScene, ExploreScene]
 });
 
 window.addEventListener("load", () => {

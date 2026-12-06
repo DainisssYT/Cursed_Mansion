@@ -15,6 +15,32 @@ export class MenuScene extends Phaser.Scene {
     return this.add.text(x, y, text, withReadableTextPadding(style));
   }
 
+  private addMenuButton(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    label: string,
+    action: () => void,
+    fillColor: number
+  ): void {
+    const button = this.add.rectangle(x, y, width, height, fillColor, 0.96)
+      .setStrokeStyle(1, 0xd4bd94)
+      .setInteractive({ useHandCursor: true });
+    const text = this.addReadableText(x, y, label, {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "12px",
+      color: "#fff4df",
+      letterSpacing: 2,
+      fontStyle: "bold"
+    }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+
+    button.on("pointerover", () => button.setFillStyle(fillColor + 0x181818, 1));
+    button.on("pointerout", () => button.setFillStyle(fillColor, 0.96));
+    button.on("pointerdown", action);
+    text.on("pointerdown", action);
+  }
+
   create(): void {
     const width = this.scale.width;
     const height = this.scale.height;
@@ -60,25 +86,13 @@ export class MenuScene extends Phaser.Scene {
       letterSpacing: 3
     }).setOrigin(0.5);
 
-    const button = this.add.rectangle(centerX, height * 0.72, 250, 58, 0x8c704d, 0.95)
-      .setStrokeStyle(1, 0xd4bd94)
-      .setInteractive({ useHandCursor: true });
-    const buttonLabel = this.addReadableText(centerX, height * 0.72, "ENTER THE MANSION", {
-      fontFamily: "Arial, sans-serif",
-      fontSize: "14px",
-      color: "#fff4df",
-      letterSpacing: 2,
-      fontStyle: "bold"
-    }).setOrigin(0.5);
+    this.addMenuButton(centerX, height * 0.65, 250, 48, "SOLO TRAINING RUN", () => this.startRun(), 0x8c704d);
+    this.addMenuButton(centerX, height * 0.76, 230, 42, "CREATE ONLINE ROOM", () => this.startNetworkLobby("host"), 0x6f5842);
+    this.addMenuButton(centerX, height * 0.86, 230, 42, "JOIN ONLINE ROOM", () => this.startNetworkLobby("join"), 0x514b55);
 
-    button.on("pointerover", () => button.setFillStyle(0xa4865e, 1));
-    button.on("pointerout", () => button.setFillStyle(0x8c704d, 0.95));
-    button.on("pointerdown", () => this.startRun());
-    buttonLabel.setInteractive({ useHandCursor: true }).on("pointerdown", () => this.startRun());
-
-    this.addReadableText(centerX, height * 0.84, "SOLO EXPLORER TRAINING RUN  •  12 ROOMS  •  MORE THREATS TO COME", {
+    this.addReadableText(centerX, height * 0.95, "12 ROOMS  •  ONLINE CO-OP IN EARLY DEVELOPMENT", {
       fontFamily: "Arial, sans-serif",
-      fontSize: width < 700 ? "9px" : "10px",
+      fontSize: width < 700 ? "8px" : "9px",
       color: "#82796f",
       letterSpacing: 1
     }).setOrigin(0.5);
@@ -86,6 +100,10 @@ export class MenuScene extends Phaser.Scene {
     this.input.keyboard?.once("keydown-SPACE", () => this.startRun());
     this.input.keyboard?.once("keydown-ENTER", () => this.startRun());
     this.scale.on("resize", () => this.scene.restart());
+  }
+
+  private startNetworkLobby(mode: "host" | "join"): void {
+    this.scene.start("NetworkLobbyScene", { mode });
   }
 
   private startRun(): void {

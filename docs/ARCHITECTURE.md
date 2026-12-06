@@ -18,7 +18,19 @@ Vite's base path is /Cursed_Mansion/ because the Pages project URL includes the 
 - public/assets/: art and audio.
 - docs/: design, architecture, and working rules.
 
-The current code uses src/client/scenes for the menu and Explorer prototype, with balance and loot definitions in src/data/gameData.ts. Simulation and networking modules are intentionally next steps; avoid putting netcode directly in scenes when they are added.
+The current code uses src/client/scenes for the menu, online lobby, and Explorer prototype, with balance and loot definitions in src/data/gameData.ts. Keep simulation rules in src/game and PeerJS protocol/connection code in src/net; scenes should only translate input, render snapshots, and display status.
+
+## Networking foundation
+
+The networking layer is split into two parts: `src/net/protocol.js` contains engine-independent room-code, message-validation, seat-assignment, and role-filtering rules; `src/net/peerRoom.js` adapts those rules to PeerJS data connections without depending on Phaser. PeerJS 1.5.5 uses its public PeerServer Cloud for signaling by default; it brokers WebRTC connections, while the host browser remains the game authority.
+
+Clients send input requests only (movement/action keys and a sequence number). The host must associate each connection with a host-assigned player ID, validate every message, simulate movement and actions, and never trust client-supplied position, health, inventory, money, or progression values.
+
+`createRoleFilteredSnapshot` constructs snapshots separately for each viewer role. Explorer snapshots can contain teammate positions and Explorer information. Entity snapshots contain the mansion outline, noise dots, temporary spotted positions, and Entity resources; they intentionally have no `players`, `loot`, or discovered-room fields. Keep this allowlist approach when adding fields.
+
+The room manager and Phaser lobby now create and join four-letter rooms. The first online slice starts when another Explorer joins: the host simulates remote Explorer movement and wall collision from sequenced input-only messages, then sends role-filtered snapshots at 15 Hz. Clients interpolate those snapshots rather than deciding their own position. Remote walking and sprinting also create host-owned noise events at the same strengths and cadence as local movement. Up to three Explorer seats are supported.
+
+This is not yet a complete networked match. Pickup/drop, loot ownership, selling, purchases, timer/game-over authority, health, revives, Entity abilities, reconnect handling, and live ping/latency display still need to be moved onto the host simulation. Interactions are intentionally host-only in this movement milestone. Test the live connection with two browser tabs or devices before considering the networking milestone complete.
 
 ## Authority and privacy model for online play
 

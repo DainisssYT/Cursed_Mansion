@@ -4,9 +4,9 @@ A top-down 2D asymmetrical multiplayer horror game in development.
 
 ## Current state
 
-The current playable milestone is a solo Explorer training run across a 12-room, 4×3 mansion floor. Explore nine front-wing rooms, sell valuables at the van, unlock the three-room sealed wing, and recover both relics before time expires. Wall-clipped flashlight vision, fog, room discovery, stamina, and restart are implemented.
+The solo Explorer training run covers a 12-room, 4×3 mansion floor. Explore nine front-wing rooms, sell valuables at the van, unlock the three-room sealed wing, and recover both relics before time expires. Wall-clipped flashlight vision, fog, room discovery, stamina, item carrying/drop, and restart are implemented.
 
-This is still a solo prototype rather than the multiplayer MVP. Online rooms, the playable Entity role, health/downing/reviving, and Dread/Influence progression remain future milestones.
+The first networking slice is now playable: create a four-letter room code, join it from another browser, and explore together as up to three Explorers. The host simulates Explorer movement and sends snapshots at 15 Hz. This is still an early multiplayer milestone: item interactions, selling, shopping, damage/downing/reviving, the playable Entity role, and Dread/Influence progression are not synchronized yet.
 
 ## Run locally
 
@@ -18,6 +18,15 @@ Requires Node.js 22 or newer.
 
 Run regression tests with npm test. Create a production build with npm run build.
 
+## Online play (experimental)
+
+1. Open the game in one browser and choose **Create Online Room**.
+2. Share the four-letter code shown in the lobby.
+3. In a second browser or on another device, choose **Join Online Room**, type the code, and press Enter.
+4. Both players enter the mansion as Explorers. The host is authoritative for movement and wall collisions.
+
+This first online slice is intended to test movement synchronization. Interactions and the economy are currently available only to the host. Peer-to-peer connections use PeerJS Cloud for signaling and may be blocked by some school, mobile, or corporate networks.
+
 ## Controls
 
 - WASD / arrow keys: move.
@@ -25,7 +34,8 @@ Run regression tests with npm test. Create a production build with npm run build
 - C: sprint (hold).
 - Mouse: aim flashlight.
 - F: flashlight on/off.
-- E: pick up or return an item.
+- E: pick up an item or return it to the van.
+- G: drop the item you are carrying.
 - B: buy the gate key at the van.
 - M: map.
 - R: restart after the round ends.

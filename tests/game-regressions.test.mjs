@@ -10,6 +10,98 @@ import {
   isPointBlockedByWalls
 } from "../src/game/visibility.js";
 import { withReadableTextPadding } from "../src/client/ui/textStyle.js";
+import { EventEmitter } from "node:events";
+import { PeerRoom } from "../src/net/peerRoom.js";
+import { canSprint, updateStamina } from "../src/game/stamina.js";
+import { restartSceneIfEnded } from "../src/game/runLifecycle.js";
+import { getDropPosition } from "../src/game/lootDrop.js";
+import {
+  assignAvailableRole,
+  createInputMessage,
+  createJoinMessage,
+  createRoleFilteredSnapshot,
+  generateRoomCode,
+  isValidInputMessage,
+  isValidJoinMessage,
+  normalizeRoomCode,
+  roomPeerId,
+  ROLES
+} from "../src/net/protocol.js";
+
+
+class FakeDataConnection extends EventEmitter {
+  constructor(peer) {
+    super();
+    this.peer = peer;
+    this.open = false;
+    this.other = null;
+  }
+
+  send(data) {
+    if (!this.open || !this.other?.open) throw new Error("Connection is closed.");
+    this.other.emit("data", data);
+  }
+
+  close() {
+    if (!this.open) return;
+    this.open = false;
+    this.emit("close");
+    if (this.other?.open) {
+      this.other.open = false;
+      this.other.emit("close");
+    }
+  }
+}
+
+class FakePeer extends EventEmitter {
+  static peers = new Map();
+  static nextId = 0;
+
+  constructor(id) {
+    super();
+    this.id = id || "guest-" + (++FakePeer.nextId);
+    this.open = false;
+    queueMicrotask(() => {
+      if (FakePeer.peers.has(this.id)) {
+        const error = new Error("Peer ID is already in use.");
+        error.type = "unavailable-id";
+        this.emit("error", error);
+        return;
+      }
+      FakePeer.peers.set(this.id, this);
+      this.open = true;
+      this.emit("open", this.id);
+    });
+  }
+
+  connect(peerId) {
+    const remotePeer = FakePeer.peers.get(peerId);
+    const localConnection = new FakeDataConnection(peerId);
+    const remoteConnection = new FakeDataConnection(this.id);
+    localConnection.other = remoteConnection;
+    remoteConnection.other = localConnection;
+
+    queueMicrotask(() => {
+      if (!remotePeer) {
+        const error = new Error("Could not connect to peer.");
+        error.type = "peer-unavailable";
+        localConnection.emit("error", error);
+        return;
+      }
+      localConnection.open = true;
+      remoteConnection.open = true;
+      remotePeer.emit("connection", remoteConnection);
+      localConnection.emit("open");
+    });
+    return localConnection;
+  }
+
+  destroy() {
+    FakePeer.peers.delete(this.id);
+    this.open = false;
+    this.emit("close");
+  }
+}
 
 const columns = 4;
 const rows = 3;
@@ -99,12 +191,63 @@ test("text padding adds top clearance and preserves larger existing padding", ()
   assert.deepEqual(withReadableTextPadding({ padding: 12 }).padding, { x: 12, y: 12 });
 });
 
-test("the end-of-run restart key and clickable restart control remain wired", async () => {
+test("keyboard and button restart share one guarded restart path and reset the run state", async () => {
   const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
-  assert.match(source, /private handleSceneKeydown\(event: KeyboardEvent\)/);
-  assert.match(source, /private restartRun\(\): void/);
-  assert.match(source, /RESTART  \[R\]/);
-  assert.match(source, /restartButton\.on\("pointerdown", \(\) => this\.restartRun\(\)\)/);
+  assert.ok(source.includes("private handleSceneKeydown(event: KeyboardEvent)"));
+  assert.ok(source.includes('if (!this.ended || this.restarting || event.code !== "KeyR") return;'));
+  assert.ok(source.includes("private restartRun(): void"));
+  assert.ok(source.includes("restartSceneIfEnded(this.scene, this.ended)"));
+  assert.ok(source.includes("RESTART  [R]"));
+  assert.ok(source.includes('restartButton.on("pointerdown", () => this.restartRun())'));
+  assert.ok(source.includes("this.resetRunState();"));
+  assert.ok(source.includes("this.ended = false;"));
+  assert.ok(source.includes("this.money = 0;"));
+  assert.ok(source.includes("this.stamina = 100;"));
+  assert.ok(source.includes("this.gateUnlocked = false;"));
+});
+
+test("restart requests call the scene restart only after the round has ended", () => {
+  let restartCalls = 0;
+  const scene = { restart: () => { restartCalls += 1; } };
+
+  assert.equal(restartSceneIfEnded(scene, false), false);
+  assert.equal(restartCalls, 0);
+  assert.equal(restartSceneIfEnded(scene, true), true);
+  assert.equal(restartCalls, 1);
+});
+
+test("exhausted sprint stays locked until stamina recovers to at least ten percent", () => {
+  let state = updateStamina(1, false, true, 40, 4, 6);
+  assert.equal(state.stamina, 0);
+  assert.equal(state.sprintLocked, true);
+  assert.equal(canSprint(true, state.stamina, state.sprintLocked), false);
+
+  state = updateStamina(state.stamina, state.sprintLocked, false, 500, 4, 6);
+  assert.ok(state.stamina < 10);
+  assert.equal(state.sprintLocked, true);
+  assert.equal(canSprint(true, state.stamina, state.sprintLocked), false);
+
+  state = updateStamina(state.stamina, state.sprintLocked, false, 110, 4, 6);
+  assert.ok(state.stamina >= 10);
+  assert.equal(state.sprintLocked, false);
+  assert.equal(canSprint(true, state.stamina, state.sprintLocked), true);
+});
+
+test("carried loot stays visible at the player's position and G drops it back into the world", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("drop: Phaser.Input.Keyboard.KeyCodes.G"));
+  assert.ok(source.includes("!networkClient && Phaser.Input.Keyboard.JustDown(this.keys.drop)"));
+  assert.ok(source.includes("private updateCarriedLootVisual(): void"));
+  assert.ok(source.includes("this.player.x + Math.cos(this.flashlightAngle) * carryOffset + 2"));
+  assert.ok(source.includes("private dropCarried(): void"));
+  assert.ok(source.includes('item.state = "world"'));
+  assert.ok(source.includes(".setDepth(62)"));
+});
+
+test("Explorer camera follows more closely and does not show the entire mansion by default", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("this.cameras.main.setZoom(1.35)"));
+  assert.ok(source.includes("startFollow(this.player, true, 0.13, 0.13)"));
 });
 
 test("the flashlight uses 144 angular samples in the live scene", async () => {
@@ -129,4 +272,283 @@ test("wall corners beyond flashlight range do not add redundant rays", () => {
   // 145 base ray directions plus the cone apex; the wall intersects the
   // range circle, but all four corners lie outside it and add no extra rays.
   assert.equal(polygon.length, 146);
+});
+
+
+test("dropping loot uses the Explorer's current position in every facing direction", () => {
+  const playerPositions = [
+    { x: 120, y: 240 },
+    { x: 1_200, y: 640 },
+    { x: 1_670, y: 880 }
+  ];
+
+  for (const position of playerPositions) {
+    assert.deepEqual(getDropPosition(position.x, position.y), position);
+  }
+  assert.deepEqual(getDropPosition(Number.NaN, Number.POSITIVE_INFINITY), { x: 0, y: 0 });
+});
+
+test("drop action is not blocked by walls or flashlight direction", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  const start = source.indexOf("private dropCarried(): void");
+  const end = source.indexOf("private depositCarried(): void", start);
+  assert.ok(start >= 0 && end > start, "dropCarried method should exist");
+  const dropMethod = source.slice(start, end);
+  assert.ok(dropMethod.includes("getDropPosition(this.player.x, this.player.y)"));
+  assert.ok(dropMethod.includes("item.sprite"));
+  assert.ok(dropMethod.includes(".setVisible(true)"));
+  assert.ok(!dropMethod.includes("isPointBlockedByWall"));
+  assert.ok(!dropMethod.includes("flashlightAngle"));
+});
+
+test("room codes are four letters, normalized, and produce stable PeerJS IDs", () => {
+  const code = generateRoomCode(() => 0);
+  assert.equal(code.length, 4);
+  assert.match(code, /^[A-HJ-NP-Z]{4}$/);
+  assert.equal(normalizeRoomCode(" abcd "), "ABCD");
+  assert.equal(normalizeRoomCode("A1CD"), null);
+  assert.equal(normalizeRoomCode("ABC"), null);
+  assert.equal(roomPeerId("abcd"), "mansion-abcd");
+  assert.equal(roomPeerId("A1CD"), null);
+});
+
+test("network join and input messages are versioned and contain requests, not authority", () => {
+  const join = createJoinMessage(ROLES.EXPLORER, "  Player One  ");
+  assert.equal(join.version, 1);
+  assert.equal(join.role, ROLES.EXPLORER);
+  assert.equal(join.displayName, "Player One");
+  assert.equal(isValidJoinMessage(join), true);
+  assert.equal(isValidJoinMessage({ ...join, playerId: "forged" }), false);
+  assert.equal(isValidJoinMessage(createJoinMessage("spectator", "Someone")), false);
+
+  const input = createInputMessage(4, { up: true, sprint: true, drop: true });
+  assert.equal(isValidInputMessage(input), true);
+  assert.deepEqual(input.keys, {
+    up: true, down: false, left: false, right: false,
+    sneak: false, sprint: true, interact: false, drop: true,
+    flashlight: false, map: false, buy: false
+  });
+  assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
+  assert.equal(isValidInputMessage({
+    ...input,
+    keys: { ...input.keys, x: 500 }
+  }), false);
+  assert.equal(isValidInputMessage({ ...input, sequence: -1 }), false);
+});
+
+test("host role assignment allows one Entity and up to three Explorers", () => {
+  const players = [{ role: ROLES.ENTITY }, { role: ROLES.EXPLORER }, { role: ROLES.EXPLORER }];
+  assert.equal(assignAvailableRole(players, ROLES.ENTITY), null);
+  assert.equal(assignAvailableRole(players, ROLES.EXPLORER), ROLES.EXPLORER);
+  assert.equal(assignAvailableRole([...players, { role: ROLES.EXPLORER }], ROLES.EXPLORER), null);
+  assert.equal(assignAvailableRole(players, "observer"), null);
+});
+
+test("Entity snapshots contain noise and temporary spots but never live Explorer coordinates", () => {
+  const state = {
+    sequence: 12,
+    serverTime: 1_234,
+    remainingMs: 500_000,
+    rooms: [{ id: "room-1", name: "Library", row: 0, column: 0, wing: "Front Wing", secret: "hidden" }],
+    players: [{ id: "explorer-1", name: "Player", x: 150, y: 270, health: 100, status: "walking", inventory: ["relic"] }],
+    loot: [{ id: "relic-1", x: 800, y: 500, kind: "relic", state: "carried", owner: "explorer-1" }],
+    discoveredRooms: ["room-1"],
+    noiseDots: [{ id: "noise-1", x: 155, y: 270, intensity: 3, expiresAt: 2_000 }],
+    temporarySpots: [{ id: "spot-1", x: 150, y: 270, expiresAt: 3_000 }],
+    entityResources: { influence: 30, influenceCap: 100, dread: 15, private: "not sent" }
+  };
+
+  const entitySnapshot = createRoleFilteredSnapshot(state, ROLES.ENTITY);
+  assert.equal(entitySnapshot.type, "snapshot");
+  assert.deepEqual(entitySnapshot.noiseDots, [{ id: "noise-1", x: 155, y: 270, intensity: 3, expiresAt: 2_000 }]);
+  assert.deepEqual(entitySnapshot.temporarySpots, [{ id: "spot-1", x: 150, y: 270, expiresAt: 3_000 }]);
+  assert.deepEqual(entitySnapshot.entityResources, { influence: 30, influenceCap: 100, dread: 15 });
+  assert.equal("players" in entitySnapshot, false);
+  assert.equal("loot" in entitySnapshot, false);
+  assert.equal("discoveredRooms" in entitySnapshot, false);
+  assert.equal(entitySnapshot.rooms[0].secret, undefined);
+
+  const explorerSnapshot = createRoleFilteredSnapshot(state, ROLES.EXPLORER);
+  assert.equal(explorerSnapshot.players[0].x, 150);
+  assert.equal(explorerSnapshot.loot[0].state, "carried");
+  assert.deepEqual(explorerSnapshot.discoveredRooms, ["room-1"]);
+  assert.equal("entityResources" in explorerSnapshot, false);
+});
+
+
+test("PeerJS host and guest establish a room and exchange host-authoritative input", async () => {
+  FakePeer.peers.clear();
+  const inputs = [];
+  const host = await PeerRoom.createHost({
+    role: ROLES.EXPLORER,
+    displayName: "Host",
+    peerFactory: (id) => new FakePeer(id),
+    codeFactory: () => "MANS".replace("M", "A"),
+    callbacks: { onInput: (input) => inputs.push(input) }
+  });
+
+  const snapshots = [];
+  const guest = await PeerRoom.join({
+    roomCode: host.roomCode,
+    role: ROLES.EXPLORER,
+    displayName: "Guest",
+    peerFactory: (id) => new FakePeer(id),
+    callbacks: { onSnapshot: (snapshot) => snapshots.push(snapshot) }
+  });
+
+  assert.equal(guest.localPlayer.role, ROLES.EXPLORER);
+  assert.equal(host.getPlayers().length, 2);
+  assert.equal(guest.sendInput({ up: true, sprint: true }), true);
+  assert.equal(inputs.length, 1);
+  assert.deepEqual(inputs[0].keys.up, true);
+  assert.deepEqual(inputs[0].keys.sprint, true);
+  assert.equal("x" in inputs[0], false);
+
+  // The host ignores duplicate sequence numbers and any client attempt to
+  // smuggle an authoritative position into an input message.
+  guest.connection.send(createInputMessage(0, { down: true }));
+  guest.connection.send({ ...createInputMessage(1, { left: true }), x: 900, y: 700 });
+  assert.equal(inputs.length, 1);
+
+  const state = {
+    sequence: 1,
+    serverTime: 100,
+    remainingMs: 200_000,
+    rooms: [],
+    players: [
+      { id: host.localPlayer.id, name: "Host", x: 100, y: 120, health: 100 },
+      { id: guest.localPlayer.id, name: "Guest", x: 140, y: 120, health: 100 }
+    ],
+    noiseDots: []
+  };
+  assert.equal(host.broadcastSnapshot(state), 1);
+  assert.equal(snapshots.length, 1);
+  assert.equal(snapshots[0].players.length, 2);
+
+  guest.close();
+  assert.equal(host.getPlayers().length, 1);
+  host.close();
+});
+
+test("PeerJS rooms reject a second Entity role instead of silently assigning it", async () => {
+  FakePeer.peers.clear();
+  const host = await PeerRoom.createHost({
+    role: ROLES.ENTITY,
+    displayName: "Entity",
+    peerFactory: (id) => new FakePeer(id),
+    codeFactory: () => "WXYZ"
+  });
+
+  await assert.rejects(
+    PeerRoom.join({
+      roomCode: host.roomCode,
+      role: ROLES.ENTITY,
+      displayName: "Impostor",
+      peerFactory: (id) => new FakePeer(id)
+    }),
+    /already has an Entity/
+  );
+  assert.equal(host.getPlayers().length, 1);
+  host.close();
+});
+
+
+test("PeerJS broadcasts an Entity-specific snapshot without Explorer coordinates", async () => {
+  FakePeer.peers.clear();
+  const host = await PeerRoom.createHost({
+    role: ROLES.EXPLORER,
+    displayName: "Explorer",
+    peerFactory: (id) => new FakePeer(id),
+    codeFactory: () => "QRTV"
+  });
+  const snapshots = [];
+  const entity = await PeerRoom.join({
+    roomCode: host.roomCode,
+    role: ROLES.ENTITY,
+    displayName: "Entity",
+    peerFactory: (id) => new FakePeer(id),
+    callbacks: { onSnapshot: (snapshot) => snapshots.push(snapshot) }
+  });
+
+  host.broadcastSnapshot({
+    sequence: 2,
+    serverTime: 500,
+    remainingMs: 200_000,
+    rooms: [{ id: "room-1", row: 0, column: 0 }],
+    players: [{ id: "explorer-1", x: 320, y: 180, health: 100 }],
+    noiseDots: [{ id: "noise-1", x: 325, y: 185, intensity: 3, expiresAt: 900 }],
+    temporarySpots: [{ id: "spot-1", x: 320, y: 180, expiresAt: 1_500 }],
+    entityResources: { influence: 30, influenceCap: 100, dread: 5 }
+  });
+
+  assert.equal(snapshots.length, 1);
+  assert.equal("players" in snapshots[0], false);
+  assert.equal("loot" in snapshots[0], false);
+  assert.deepEqual(snapshots[0].noiseDots, [
+    { id: "noise-1", x: 325, y: 185, intensity: 3, expiresAt: 900 }
+  ]);
+  assert.deepEqual(snapshots[0].temporarySpots, [
+    { id: "spot-1", x: 320, y: 180, expiresAt: 1_500 }
+  ]);
+
+  entity.close();
+  host.close();
+});
+
+
+test("a dropped item at the van can be picked up again before van fallback messaging", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  const start = source.indexOf("private interact(): void");
+  const end = source.indexOf("private dropCarried(): void", start);
+  assert.ok(start >= 0 && end > start);
+  const method = source.slice(start, end);
+  const carriedDeposit = method.indexOf("if (atVan && this.carried)");
+  const nearestLoot = method.indexOf("const item = this.nearestLoot()");
+  const vanFallback = method.indexOf("if (atVan)", nearestLoot);
+  assert.ok(carriedDeposit >= 0);
+  assert.ok(nearestLoot > carriedDeposit);
+  assert.ok(vanFallback > nearestLoot);
+  assert.ok(method.includes("if (!item)"));
+});
+
+test("the menu registers online create/join actions and the lobby is a Phaser scene", async () => {
+  const [menu, main, lobby] = await Promise.all([
+    readFile(new URL("../src/client/scenes/MenuScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/main.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/NetworkLobbyScene.ts", import.meta.url), "utf8")
+  ]);
+
+  assert.ok(menu.includes('"CREATE ONLINE ROOM"'));
+  assert.ok(menu.includes('"JOIN ONLINE ROOM"'));
+  assert.ok(menu.includes('this.startNetworkLobby("host")'));
+  assert.ok(menu.includes('this.startNetworkLobby("join")'));
+  assert.ok(main.includes("import { NetworkLobbyScene }"));
+  assert.ok(main.includes("scene: [MenuScene, NetworkLobbyScene, ExploreScene]"));
+  assert.ok(lobby.includes('super("NetworkLobbyScene")'));
+  assert.ok(lobby.includes("PeerRoom.createHost"));
+  assert.ok(lobby.includes("PeerRoom.join"));
+});
+
+test("online Explorer movement sends inputs only and host publishes 15 Hz snapshots", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("this.networkRoom!.sendInput({"));
+  assert.ok(source.includes("this.player.setVelocity(0, 0)"));
+  assert.ok(source.includes("private updateHostRemotePlayers(time: number, delta: number): void"));
+  assert.ok(source.includes("private broadcastNetworkSnapshot(time: number): void"));
+  assert.ok(source.includes("this.nextNetworkSnapshotAt = time + 1000 / 15"));
+  assert.ok(source.includes("this.networkRoom.broadcastSnapshot({"));
+  assert.ok(source.includes("if (this.networkMode !== \"client\")"));
+});
+
+
+test("host turns remote walking and sprinting into distinct noise strengths", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  const start = source.indexOf("private updateHostRemotePlayers(time: number, delta: number): void");
+  const end = source.indexOf("private receiveNetworkSnapshot", start);
+  assert.ok(start >= 0 && end > start);
+  const method = source.slice(start, end);
+  assert.ok(method.includes("if (moving && !sneaking && time >= remote.nextNoiseAt)"));
+  assert.ok(method.includes("intensity: sprinting ? 3 : 1"));
+  assert.ok(method.includes("this.noiseEvents.push({"));
+  assert.ok(method.includes("remote.nextNoiseAt = time + (sprinting ? 350 : 650)"));
 });
