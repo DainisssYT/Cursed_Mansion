@@ -866,21 +866,23 @@ export class ExploreScene extends Phaser.Scene {
       }
 
       this.updateReviveChannel(
-        this.networkRoom?.localPlayer.id ?? "solo-host",
+        this.localExplorerId(),
         this.player.x,
         this.player.y,
         this.keys.revive.isDown,
-        delta
+        delta,
+        moving
       );
       this.updateBandageChannel(
-        this.networkRoom?.localPlayer.id ?? "solo-host",
+        this.localExplorerId(),
         this.player.x,
         this.player.y,
         this.keys.bandage.isDown,
-        delta
+        delta,
+        moving
       );
       if (this.lifeState === LIFE_STATES.ALIVE && Phaser.Input.Keyboard.JustDown(this.keys.medkit)) {
-        this.useMedkitOnSelf();
+        this.useMedkitByActor(this.localExplorerId(), this.player.x, this.player.y);
       }
       if (this.lifeState === LIFE_STATES.ALIVE && Phaser.Input.Keyboard.JustDown(this.keys.buyBandage)) {
         this.buyBandageAt(this.player.x, this.player.y);
@@ -1102,12 +1104,12 @@ export class ExploreScene extends Phaser.Scene {
         if (pressedActions.interact) this.interactForRemotePlayer(remote);
         if (pressedActions.drop) this.dropForRemotePlayer(remote);
         if (pressedActions.buy) this.buyGateKeyAt(sprite.x, sprite.y);
-        if (pressedActions.medkit) this.useMedkitOnRemote(remote);
+        if (pressedActions.medkit) this.useMedkitByActor(remote.id, sprite.x, sprite.y);
         if (pressedActions.buyBandage) this.buyBandageAt(sprite.x, sprite.y, remote);
         if (pressedActions.buyMedkit) this.buyMedkitAt(sprite.x, sprite.y, remote);
       }
-      this.updateReviveChannel(remote.id, sprite.x, sprite.y, keys.revive === true, delta);
-      this.updateBandageChannel(remote.id, sprite.x, sprite.y, keys.bandage === true, delta);
+      this.updateReviveChannel(remote.id, sprite.x, sprite.y, keys.revive === true, delta, moving);
+      this.updateBandageChannel(remote.id, sprite.x, sprite.y, keys.bandage === true, delta, moving);
       this.updateRemoteCarriedLootVisual(remote);
     }
   }
@@ -1229,11 +1231,13 @@ export class ExploreScene extends Phaser.Scene {
     actorX: number,
     actorY: number,
     held: boolean,
-    delta: number
+    delta: number,
+    moving: boolean
   ): void {
     const actorState = this.healthStateForPlayer(actorId);
     const inventory = this.actorMedicalInventory(actorId);
-    if (!held || !actorState || actorState.lifeState !== LIFE_STATES.ALIVE || !inventory || inventory.medkits <= 0) {
+    if (!held || moving || !actorState || actorState.lifeState !== LIFE_STATES.ALIVE ||
+        actorState.stunMsRemaining > 0 || !inventory || inventory.medkits <= 0) {
       this.reviveChannels.delete(actorId);
       return;
     }
@@ -1278,11 +1282,13 @@ export class ExploreScene extends Phaser.Scene {
     actorX: number,
     actorY: number,
     held: boolean,
-    delta: number
+    delta: number,
+    moving: boolean
   ): void {
     const actorState = this.healthStateForPlayer(actorId);
     const inventory = this.actorMedicalInventory(actorId);
-    if (!held || !actorState || actorState.lifeState !== LIFE_STATES.ALIVE || !inventory || inventory.bandages <= 0) {
+    if (!held || moving || !actorState || actorState.lifeState !== LIFE_STATES.ALIVE ||
+        actorState.stunMsRemaining > 0 || !inventory || inventory.bandages <= 0) {
       this.bandageChannels.delete(actorId);
       return;
     }
@@ -1317,27 +1323,29 @@ export class ExploreScene extends Phaser.Scene {
     this.showMessage("Bandage used. Restored " + Math.round(healed.healed) + " HP.", 1800);
   }
 
-  private useMedkitOnSelf(): void {
-    if (this.lifeState !== LIFE_STATES.ALIVE || this.medkits <= 0) return;
-    const healed = healHealthState(this.localHealthState(), BALANCE.explorer.medkitHeal, BALANCE.explorer.maxHealth);
-    if (healed.healed <= 0) {
-      this.showMessage("You do not need a medkit right now.", 1400);
+  private useMedkitByActor(actorId: string, actorX: number, actorY: number): void {
+    const inventory = this.actorMedicalInventory(actorId);
+    if (!inventory || inventory.medkits <= 0) return;
+
+    const target = this.findNearestInjuredTeammate(actorId, actorX, actorY);
+    if (!target) {
+      this.showMessage("No injured Explorer is close enough for a medkit.", 1500);
       return;
     }
-    this.medkits -= 1;
-    this.setLocalHealthState(healed.state);
-    this.emitInteractionNoise(2);
-    this.showMessage("Medkit used. Restored " + Math.round(healed.healed) + " HP.", 1800);
-  }
 
-  private useMedkitOnRemote(remote: NetworkRemotePlayer): void {
-    if (remote.lifeState !== LIFE_STATES.ALIVE || remote.medkits <= 0) return;
-    const healed = healHealthState(this.remoteHealthState(remote), BALANCE.explorer.medkitHeal, BALANCE.explorer.maxHealth);
+    const targetState = this.healthStateForPlayer(target.id);
+    if (!targetState) return;
+    const healed = healHealthState(targetState, BALANCE.explorer.medkitHeal, BALANCE.explorer.maxHealth);
     if (healed.healed <= 0) return;
-    remote.medkits -= 1;
-    this.setRemoteHealthState(remote, healed.state);
-    this.emitNoiseAt(remote.sprite.x, remote.sprite.y, 2);
-    this.showMessage(remote.displayName + " used a medkit.", 1500);
+
+    this.changeActorMedicalInventory(actorId, "medkits", -1);
+    this.setHealthStateForPlayer(target.id, healed.state);
+    this.emitNoiseAt(actorX, actorY, 2);
+    const targetRemote = this.remotePlayers.get(target.id);
+    const targetName = target.id === this.localExplorerId()
+      ? "yourself"
+      : targetRemote?.displayName ?? "your teammate";
+    this.showMessage("Medkit used on " + targetName + ". Restored " + Math.round(healed.healed) + " HP.", 1800);
   }
 
   private buyBandageAt(x: number, y: number, buyer?: NetworkRemotePlayer): void {
