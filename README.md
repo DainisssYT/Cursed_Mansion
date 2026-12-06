@@ -23,7 +23,7 @@ Run regression tests with npm test. Create a production build with npm run build
 1. Open the game in one browser and choose **Create Online Room**.
 2. Share the four-letter code shown in the lobby.
 3. In another browser or device, choose **Join as Explorer** or **Join as Entity**, type the code, and press Enter.
-4. The room supports up to three Explorers and one Entity. The host is always an Explorer and remains authoritative for the match.
+4. The room supports up to three Explorers and one Entity. The host is always an Explorer and remains authoritative for the match. Rooms entered by any Explorer appear on the shared team map for every Explorer (press M).
 
 Online Explorer interactions are host-authoritative: press E to pick up or deposit, G to drop, B to buy the gate key, 1 to buy a $30 bandage, and 2 to buy a $90 medkit at the van. Hold H to channel a 30-HP bandage; press J to use a 60-HP medkit on yourself or a nearby injured teammate. Hold R near a downed teammate to revive with a medkit. The Entity uses Space / Echo Pulse (30 Influence) to mark the loudest recent noise, Q / Summon Wisp (40 Influence, unlocked at 80 Dread) to send a noise-following Wisp into the mansion, and F / Haunted Furniture (30 Influence, unlocked at 60 Dread) to telegraph a 1.2-second lane before a 30-damage charge. Noise traces and Echo marks are not live player markers. Peer-to-peer connections use PeerJS Cloud for signaling and may be blocked by some school, mobile, or corporate networks.
 
