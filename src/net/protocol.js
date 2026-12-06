@@ -9,7 +9,8 @@ export const ROLES = Object.freeze({
 const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const INPUT_KEYS = Object.freeze([
   "up", "down", "left", "right", "sneak", "sprint", "interact", "drop",
-  "flashlight", "map", "buy", "entityPulse"
+  "flashlight", "map", "buy", "entityPulse",
+  "revive", "bandage", "medkit", "buyBandage", "buyMedkit", "summonWisp", "hauntFurniture"
 ]);
 
 export function normalizeRoomCode(value) {
@@ -138,7 +139,11 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
   };
 
   if (viewerRole === ROLES.EXPLORER) {
-    snapshot.players = pickList(state.players, ["id", "name", "x", "y", "health", "stamina", "status", "carryingId"]);
+    snapshot.players = pickList(state.players, [
+      "id", "name", "x", "y", "health", "lifeState",
+      "downedMsRemaining", "respawnMsRemaining", "protectionMsRemaining",
+      "stunMsRemaining", "bandages", "medkits", "stamina", "status", "carryingId"
+    ]);
     snapshot.loot = pickList(state.loot, ["id", "x", "y", "kind", "state", "carrierId", "lightRevealed"]);
     snapshot.teamMoney = Number.isFinite(state.teamMoney) ? Math.max(0, state.teamMoney) : 0;
     snapshot.gateUnlocked = state.gateUnlocked === true;
@@ -148,10 +153,10 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
     snapshot.discoveredRooms = Array.isArray(state.discoveredRooms)
       ? state.discoveredRooms.filter((id) => typeof id === "string" || Number.isInteger(id))
       : [];
-    snapshot.visibleThreats = pickList(state.visibleThreats, ["id", "kind", "x", "y", "state"]);
+    snapshot.visibleThreats = pickList(state.visibleThreats, ["id", "kind", "x", "y", "state", "expiresAt", "dx", "dy", "length", "width", "warningEndsAt", "chargeEndsAt"]);
   } else {
     snapshot.temporarySpots = pickList(state.temporarySpots, ["id", "x", "y", "expiresAt"]);
-    snapshot.entityResources = pick(state.entityResources, ["influence", "influenceCap", "dread"]);
+    snapshot.entityResources = pick(state.entityResources, ["influence", "influenceCap", "dread", "wispCooldownMsRemaining", "hauntedFurnitureCooldownMsRemaining"]);
     snapshot.gameEnded = state.gameEnded === true;
   }
 

@@ -16,8 +16,28 @@ import { canSprint, updateStamina } from "../src/game/stamina.js";
 import { restartSceneIfEnded } from "../src/game/runLifecycle.js";
 import { getPressedNetworkActions } from "../src/game/networkActions.js";
 import { getEchoPulseTarget } from "../src/game/entitySignals.js";
+import {
+  canWispHit,
+  createWispState,
+  findNearestWispNoise,
+  getWispNextPosition,
+  recordWispHit
+} from "../src/game/wisp.js";
+import {
+  getHauntedFurnitureLane,
+  isWithinHauntedFurnitureSweep
+} from "../src/game/hauntedFurniture.js";
 import { claimLoot, dropLoot, secureLoot } from "../src/game/teamLoot.js";
 import { getDropPosition } from "../src/game/lootDrop.js";
+import {
+  LIFE_STATES,
+  addStun,
+  createHealthState,
+  damageHealth,
+  healHealthState,
+  reviveHealthState,
+  tickHealthState
+} from "../src/game/health.js";
 import {
   assignAvailableRole,
   createInputMessage,
@@ -239,7 +259,7 @@ test("exhausted sprint stays locked until stamina recovers to at least ten perce
 test("carried loot stays visible at the player's position and G drops it back into the world", async () => {
   const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
   assert.ok(source.includes("drop: Phaser.Input.Keyboard.KeyCodes.G"));
-  assert.ok(source.includes("!networkClient && Phaser.Input.Keyboard.JustDown(this.keys.drop)"));
+  assert.ok(source.includes("if (!networkClient && this.lifeState === LIFE_STATES.ALIVE)"));
   assert.ok(source.includes("private updateCarriedLootVisual(): void"));
   assert.ok(source.includes("this.player.x + Math.cos(this.flashlightAngle) * carryOffset + 2"));
   assert.ok(source.includes("private dropCarried(): void"));
@@ -329,7 +349,8 @@ test("network join and input messages are versioned and contain requests, not au
   assert.deepEqual(input.keys, {
     up: true, down: false, left: false, right: false,
     sneak: false, sprint: true, interact: false, drop: true,
-    flashlight: false, map: false, buy: false, entityPulse: false
+    flashlight: false, map: false, buy: false, entityPulse: false, summonWisp: false,
+    hauntFurniture: false, revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false
   });
   assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
   assert.equal(isValidInputMessage({
@@ -553,7 +574,7 @@ test("host turns remote walking and sprinting into distinct noise strengths", as
   const end = source.indexOf("private receiveNetworkSnapshot", start);
   assert.ok(start >= 0 && end > start);
   const method = source.slice(start, end);
-  assert.ok(method.includes("if (moving && !sneaking && time >= remote.nextNoiseAt)"));
+  assert.ok(method.includes("if (moving && !respawning && !stunned && time >= remote.nextNoiseAt)"));
   assert.ok(method.includes("intensity: sprinting ? 3 : 1"));
   assert.ok(method.includes("this.noiseEvents.push({"));
   assert.ok(method.includes("remote.nextNoiseAt = time + (sprinting ? 350 : 650)"));
@@ -573,11 +594,17 @@ test("network action keys are transmitted and rising edges only trigger each act
   assert.ok(protocol.includes('"buy"'));
 
   const first = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {});
-  assert.deepEqual(first, { interact: true, drop: true, buy: false, entityPulse: false });
+  assert.deepEqual(first, {
+    interact: true, drop: true, buy: false, entityPulse: false, summonWisp: false,
+    hauntFurniture: false, medkit: false, buyBandage: false, buyMedkit: false
+  });
   const held = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {
     interact: true, drop: true, buy: false
   });
-  assert.deepEqual(held, { interact: false, drop: false, buy: false, entityPulse: false });
+  assert.deepEqual(held, {
+    interact: false, drop: false, buy: false, entityPulse: false, summonWisp: false,
+    hauntFurniture: false, medkit: false, buyBandage: false, buyMedkit: false, hauntFurniture: false
+  });
 });
 
 test("shared loot cannot be claimed, dropped, or secured by a different Explorer", () => {
@@ -679,8 +706,8 @@ test("Explorer HUD stays screen-anchored and shows HP and stamina bars", async (
   const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
   assert.ok(source.includes("this.hudPanel = this.add.graphics().setScrollFactor(0)"));
   assert.ok(source.includes("this.hudBars = this.add.graphics().setScrollFactor(0)"));
-  assert.ok(source.includes("this.hudHealthText.setText(\"HP  \""));
-  assert.ok(source.includes("this.hudStaminaText.setText(\"STAMINA  \""));
+  assert.ok(source.includes("const healthLabel = this.lifeState === LIFE_STATES.ALIVE"));
+  assert.ok(source.includes("this.hudStaminaText.setText("));
   assert.ok(source.includes("private layoutHud(width: number, height: number): void"));
   assert.ok(source.includes("this.layoutHud(size.width, size.height)"));
   assert.ok(source.includes("this.drawHudBars(panelWidth, 10, 10)"));
@@ -793,7 +820,8 @@ test("Entity resource regeneration and Echo Pulse costs come from balance data",
   assert.ok(balance.includes("influenceRegenPerSecond: 2"));
   assert.ok(balance.includes("echoPulseCost: 30"));
   assert.ok(balance.includes("echoPulseDurationMs: 3000"));
-  assert.ok(balance.includes("dreadGainIntervalMs: 30000"));
+  assert.ok(balance.includes("startingInfluence: 30"));
+  assert.ok(balance.includes("dreadGainIntervalMs: 5000"));
   assert.ok(scene.includes("this.entityInfluence + BALANCE.entity.influenceRegenPerSecond * delta / 1000"));
   assert.ok(scene.includes("this.entityInfluence -= BALANCE.entity.echoPulseCost"));
 });
@@ -872,4 +900,486 @@ test("Entity ability input reaches the host with Entity role and is not movement
 
   entity.close();
   host.close();
+});
+
+
+test("Explorer damage reduces HP and downs the player at zero", () => {
+  const rules = {
+    downedDurationMs: 40_000,
+    bleedoutRespawnDelayMs: 20_000,
+    bleedoutRespawnHealth: 50,
+    reviveHealth: 40,
+    reviveProtectionMs: 3_000
+  };
+  let state = createHealthState(100);
+
+  let hit = damageHealth(state, 30, rules);
+  state = hit.state;
+  assert.equal(hit.appliedDamage, 30);
+  assert.equal(hit.becameDowned, false);
+  assert.equal(state.health, 70);
+  assert.equal(state.lifeState, LIFE_STATES.ALIVE);
+
+  hit = damageHealth(state, 70, rules);
+  state = hit.state;
+  assert.equal(hit.appliedDamage, 70);
+  assert.equal(hit.becameDowned, true);
+  assert.equal(state.health, 0);
+  assert.equal(state.lifeState, LIFE_STATES.DOWNED);
+  assert.equal(state.downedMsRemaining, 40_000);
+});
+
+test("downed Explorer bleeds out after 40 seconds then respawns at 50 HP after 20 more seconds", () => {
+  const rules = {
+    downedDurationMs: 40_000,
+    bleedoutRespawnDelayMs: 20_000,
+    bleedoutRespawnHealth: 50,
+    reviveHealth: 40,
+    reviveProtectionMs: 3_000
+  };
+  const downed = damageHealth(createHealthState(100), 200, rules).state;
+
+  let tick = tickHealthState(downed, 39_999, rules);
+  assert.equal(tick.state.lifeState, LIFE_STATES.DOWNED);
+  assert.equal(tick.state.downedMsRemaining, 1);
+  assert.equal(tick.bledOut, false);
+
+  tick = tickHealthState(tick.state, 1, rules);
+  assert.equal(tick.bledOut, true);
+  assert.equal(tick.state.lifeState, LIFE_STATES.RESPAWNING);
+  assert.equal(tick.state.respawnMsRemaining, 20_000);
+
+  tick = tickHealthState(tick.state, 19_999, rules);
+  assert.equal(tick.respawned, false);
+  assert.equal(tick.state.lifeState, LIFE_STATES.RESPAWNING);
+
+  tick = tickHealthState(tick.state, 1, rules);
+  assert.equal(tick.respawned, true);
+  assert.equal(tick.state.lifeState, LIFE_STATES.ALIVE);
+  assert.equal(tick.state.health, 50);
+});
+
+test("teammate revive restores 40 HP and three seconds of damage protection", () => {
+  const rules = {
+    downedDurationMs: 40_000,
+    bleedoutRespawnDelayMs: 20_000,
+    bleedoutRespawnHealth: 50,
+    reviveHealth: 40,
+    reviveProtectionMs: 3_000
+  };
+  const downed = damageHealth(createHealthState(100), 100, rules).state;
+  const revived = reviveHealthState(downed, rules);
+
+  assert.equal(revived.lifeState, LIFE_STATES.ALIVE);
+  assert.equal(revived.health, 40);
+  assert.equal(revived.protectionMsRemaining, 3_000);
+  assert.equal(reviveHealthState(revived, rules), null);
+});
+
+test("revive protection blocks incoming damage until its timer expires", () => {
+  const rules = {
+    downedDurationMs: 40_000,
+    bleedoutRespawnDelayMs: 20_000,
+    bleedoutRespawnHealth: 50,
+    reviveHealth: 40,
+    reviveProtectionMs: 3_000
+  };
+  const revived = reviveHealthState(
+    damageHealth(createHealthState(100), 100, rules).state,
+    rules
+  );
+
+  const protectedHit = damageHealth(revived, 25, rules);
+  assert.equal(protectedHit.appliedDamage, 0);
+  assert.equal(protectedHit.state.health, 40);
+
+  const unprotected = tickHealthState(protectedHit.state, 3_000, rules).state;
+  const laterHit = damageHealth(unprotected, 25, rules);
+  assert.equal(laterHit.appliedDamage, 25);
+  assert.equal(laterHit.state.health, 15);
+});
+
+test("bandages and medkits heal only living Explorers and never revive a downed player", () => {
+  const rules = {
+    downedDurationMs: 40_000,
+    bleedoutRespawnDelayMs: 20_000,
+    bleedoutRespawnHealth: 50,
+    reviveHealth: 40,
+    reviveProtectionMs: 3_000
+  };
+  let state = damageHealth(createHealthState(100), 100, rules).state;
+  let heal = healHealthState(state, 60, 100);
+  assert.equal(heal.healed, 0);
+  assert.equal(heal.state.lifeState, LIFE_STATES.DOWNED);
+
+  state = createHealthState(100);
+  state.health = 60;
+  heal = healHealthState(state, 30, 100);
+  assert.equal(heal.healed, 30);
+  assert.equal(heal.state.health, 90);
+
+  heal = healHealthState(heal.state, 60, 100);
+  assert.equal(heal.healed, 10);
+  assert.equal(heal.state.health, 100);
+});
+
+test("Wisp stun time is tracked and reduced by the shared health timer", () => {
+  const stunned = addStun(createHealthState(100), 3_000);
+  assert.equal(stunned.stunMsRemaining, 3_000);
+  const tick = tickHealthState(stunned, 1_250, {
+    downedDurationMs: 40_000,
+    bleedoutRespawnDelayMs: 20_000,
+    bleedoutRespawnHealth: 50,
+    reviveHealth: 40,
+    reviveProtectionMs: 3_000
+  });
+  assert.equal(tick.state.stunMsRemaining, 1_750);
+});
+
+
+test("medical input keys are versioned, strict and available to Explorer clients", () => {
+  const input = createInputMessage(22, {
+    revive: true,
+    bandage: true,
+    medkit: true,
+    buyBandage: true,
+    buyMedkit: true
+  });
+  assert.equal(isValidInputMessage(input), true);
+  assert.equal(input.keys.revive, true);
+  assert.equal(input.keys.bandage, true);
+  assert.equal(input.keys.medkit, true);
+  assert.equal(input.keys.buyBandage, true);
+  assert.equal(input.keys.buyMedkit, true);
+  assert.equal(isValidInputMessage({ ...input, targetId: "forged-player" }), false);
+});
+
+test("Explorer snapshots include health timers and personal medical inventory, Entity snapshots omit them", () => {
+  const state = {
+    sequence: 50,
+    serverTime: 123_000,
+    remainingMs: 200_000,
+    rooms: [],
+    players: [{
+      id: "explorer-a",
+      name: "Explorer A",
+      x: 120,
+      y: 180,
+      health: 0,
+      lifeState: "downed",
+      downedMsRemaining: 25_000,
+      respawnMsRemaining: 0,
+      protectionMsRemaining: 0,
+      stunMsRemaining: 0,
+      bandages: 2,
+      medkits: 1,
+      stamina: 42,
+      status: "DOWNED",
+      carryingId: undefined
+    }],
+    noiseDots: [],
+    loot: [],
+    teamMoney: 75,
+    gateUnlocked: false,
+    gameEnded: false
+  };
+
+  const explorer = createRoleFilteredSnapshot(state, ROLES.EXPLORER);
+  assert.equal(explorer.players[0].lifeState, "downed");
+  assert.equal(explorer.players[0].downedMsRemaining, 25_000);
+  assert.equal(explorer.players[0].bandages, 2);
+  assert.equal(explorer.players[0].medkits, 1);
+
+  const entity = createRoleFilteredSnapshot(state, ROLES.ENTITY);
+  assert.equal("players" in entity, false);
+  assert.equal("loot" in entity, false);
+  assert.equal("teamMoney" in entity, false);
+  assert.equal("bandages" in entity, false);
+  assert.equal("medkits" in entity, false);
+  assert.equal("lifeState" in entity, false);
+});
+
+test("host handles remote downing, revive channels, bandages and medical purchases", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("this.updateRemoteHealth(remote, delta)"));
+  assert.ok(source.includes("BALANCE.explorer.downedCrawlSpeed"));
+  assert.ok(source.includes("this.updateReviveChannel(remote.id, sprite.x, sprite.y, keys.revive === true, delta, moving)"));
+  assert.ok(source.includes("this.updateBandageChannel(remote.id, sprite.x, sprite.y, keys.bandage === true, delta, moving)"));
+  assert.ok(source.includes("this.useMedkitByActor(remote.id, sprite.x, sprite.y)"));
+  assert.ok(source.includes("this.buyBandageAt(sprite.x, sprite.y, remote)"));
+  assert.ok(source.includes("this.buyMedkitAt(sprite.x, sprite.y, remote)"));
+  assert.ok(source.includes("this.cancelMedicalChannelsForPlayer(remote.id)"));
+});
+
+test("revive and bandage channels require stationary, unstunned actors and visible in-range targets", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("if (!held || moving || !actorState"));
+  assert.ok(source.includes("actorState.stunMsRemaining > 0"));
+  assert.ok(source.includes("BALANCE.explorer.reviveRange"));
+  assert.ok(source.includes("BALANCE.explorer.bandageRange"));
+  assert.ok(source.includes("isPointBlockedByWalls(x, y, remote.sprite.x, remote.sprite.y"));
+});
+
+test("van healing, respawn and revive protection are integrated into the host simulation", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("private updateLocalHealth(delta: number): void"));
+  assert.ok(source.includes("private updateRemoteHealth(remote: NetworkRemotePlayer, delta: number): void"));
+  assert.ok(source.includes("BALANCE.explorer.vanHealPerSecond * delta / 1000"));
+  assert.ok(source.includes("this.player.setPosition(this.vanX, this.vanY + 8)"));
+  assert.ok(source.includes("this.emitNoiseAt(actorX, actorY, 4)"));
+  assert.ok(source.includes("reviveHealthState(targetState, BALANCE.explorer)"));
+});
+
+test("Explorer HUD and prompts show medical inventory, downed timers, and revive/shop keys", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes('"\\nMEDICAL  " + this.bandages + " BANDAGE'));
+  assert.ok(source.includes('"DOWNED  " + Math.ceil(this.downedMsRemaining / 1000) + "s"'));
+  assert.ok(source.includes('"RESPAWN  " + Math.ceil(this.respawnMsRemaining / 1000) + "s"'));
+  assert.ok(source.includes("hold R with a medkit to revive"));
+  assert.ok(source.includes("H bandage"));
+  assert.ok(source.includes("J medkit"));
+  assert.ok(source.includes('"  ·  1 bandage $" + BALANCE.shop.bandagePrice'));
+});
+
+
+test("Wisp state expires after its lifetime and follows noise at its configured speed", () => {
+  const wisp = createWispState("wisp-1", 0, 0, 1000, 25_000);
+  assert.equal(wisp.expiresAt, 26_000);
+
+  const next = getWispNextPosition(0, 0, 200, 0, 1000, 90);
+  assert.deepEqual(next, { x: 90, y: 0 });
+
+  const finalStep = getWispNextPosition(next.x, next.y, 100, 0, 1000, 90);
+  assert.deepEqual(finalStep, { x: 100, y: 0 });
+});
+
+test("Wisp movement slides along a wall instead of crossing it", () => {
+  const next = getWispNextPosition(
+    0, 0, 100, 100, 1000, 90,
+    (_fromX, _fromY, toX) => toX > 40
+  );
+  assert.equal(next.x, 0);
+  assert.ok(next.y > 0);
+  assert.ok(next.y <= 90);
+});
+
+test("Wisp touch cooldown is tracked independently for each Explorer", () => {
+  let wisp = createWispState("wisp-2", 0, 0, 0, 25_000);
+  assert.equal(canWispHit(wisp, "explorer-a", 100, 3000), true);
+  wisp = recordWispHit(wisp, "explorer-a", 100);
+  assert.equal(canWispHit(wisp, "explorer-a", 3099, 3000), false);
+  assert.equal(canWispHit(wisp, "explorer-a", 3100, 3000), true);
+  assert.equal(canWispHit(wisp, "explorer-b", 200, 3000), true);
+});
+
+test("Entity Wisp summon request is an edge-triggered Entity-only input", async () => {
+  const [protocol, scene, entity] = await Promise.all([
+    readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8")
+  ]);
+  assert.ok(protocol.includes('"summonWisp"'));
+  const input = createInputMessage(22, { summonWisp: true });
+  assert.equal(isValidInputMessage(input), true);
+  assert.equal(input.keys.summonWisp, true);
+  assert.equal(isValidInputMessage({ ...input, x: 999, y: 999 }), false);
+  assert.ok(scene.includes("if (pressed.summonWisp) this.activateEntityWisp()"));
+  assert.ok(scene.includes("this.entityDread < BALANCE.entity.wispUnlockDread"));
+  assert.ok(scene.includes("this.entityInfluence < BALANCE.entity.wispInfluenceCost"));
+  assert.ok(scene.includes("if (this.ended || this.networkMode !== \"host\" || !this.networkRoom) return;"));
+  assert.ok(entity.includes("summonWisp: this.keys.summon.isDown"));
+  assert.ok(entity.includes("private requestSummonWisp(): void"));
+  assert.ok(entity.includes("Q  ·  SUMMON WISP"));
+});
+
+test("Wisp uses the plan's unlock, Influence cost, cooldown, duration, damage and stun", async () => {
+  const balance = await readFile(new URL("../src/data/gameData.ts", import.meta.url), "utf8");
+  assert.ok(balance.includes("wispUnlockDread: 80"));
+  assert.ok(balance.includes("wispInfluenceCost: 40"));
+  assert.ok(balance.includes("wispSummonCooldownMs: 45_000"));
+  assert.ok(balance.includes("wispDurationMs: 25_000"));
+  assert.ok(balance.includes("wispSpeed: 90"));
+  assert.ok(balance.includes("wispDamage: 25"));
+  assert.ok(balance.includes("wispStunMs: 3_000"));
+  assert.ok(balance.includes("wispTouchRadius: 28"));
+});
+
+test("host Wisp damages and stuns both local and remote Explorers, while snapshots hide it from Entity", async () => {
+  const [scene, protocol] = await Promise.all([
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8")
+  ]);
+  assert.ok(scene.includes("this.applyLocalDamage(BALANCE.entity.wispDamage, \"the Wisp\")"));
+  assert.ok(scene.includes("this.applyLocalStun(BALANCE.entity.wispStunMs)"));
+  assert.ok(scene.includes("this.applyRemoteDamage(remote, BALANCE.entity.wispDamage, \"the Wisp\")"));
+  assert.ok(scene.includes("this.applyRemoteStun(remote, BALANCE.entity.wispStunMs)"));
+  assert.ok(scene.includes("const visibleThreats: Array<Record<string, unknown>> = []"));
+  assert.ok(protocol.includes('snapshot.visibleThreats = pickList'));
+  assert.ok(!protocol.slice(protocol.indexOf("} else {", protocol.indexOf("export function createRoleFilteredSnapshot"))).includes("visibleThreats"));
+});
+
+test("Explorer snapshots include temporary Wisp markers but Entity snapshots never do", () => {
+  const state = {
+    sequence: 2,
+    serverTime: 500,
+    remainingMs: 100_000,
+    rooms: [],
+    noiseDots: [],
+    visibleThreats: [{
+      id: "wisp-1", kind: "wisp", x: 300, y: 240,
+      state: "active", expiresAt: 25_500
+    }],
+    entityResources: {
+      influence: 40, influenceCap: 100, dread: 80,
+      wispCooldownMsRemaining: 45_000
+    },
+    gameEnded: false
+  };
+  const explorer = createRoleFilteredSnapshot(state, ROLES.EXPLORER);
+  assert.deepEqual(explorer.visibleThreats, [{
+    id: "wisp-1", kind: "wisp", x: 300, y: 240,
+    state: "active", expiresAt: 25_500
+  }]);
+
+  const entity = createRoleFilteredSnapshot(state, ROLES.ENTITY);
+  assert.equal("visibleThreats" in entity, false);
+  assert.equal(entity.entityResources.wispCooldownMsRemaining, 45_000);
+});
+
+
+test("Wisp follows the nearest unexpired noise trace rather than the loudest one", () => {
+  const traces = [
+    { x: 400, y: 100, intensity: 4, createdAt: 90, expiresAt: 200 },
+    { x: 120, y: 130, intensity: 1, createdAt: 80, expiresAt: 200 },
+    { x: 105, y: 100, intensity: 3, createdAt: 95, expiresAt: 99 }
+  ];
+  assert.deepEqual(findNearestWispNoise(traces, 100, 100, 100), {
+    x: 120, y: 130, intensity: 1, createdAt: 80, expiresAt: 200
+  });
+  assert.equal(findNearestWispNoise([], 100, 100, 100), null);
+});
+
+test("Wisp respects revive protection and does not apply its stun when damage is blocked", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  const wispStart = source.indexOf("private updateEntityWisp(time: number, delta: number): void");
+  const wispEnd = source.indexOf("private updateEntityWispGraphic", wispStart);
+  const wispUpdate = source.slice(wispStart, wispEnd);
+  assert.ok(wispUpdate.includes("applyDamage: () => boolean"));
+  assert.ok(wispUpdate.includes("if (!applyDamage()) return;"));
+  assert.ok(wispUpdate.indexOf("if (!applyDamage()) return;") < wispUpdate.indexOf("recordWispHit(currentWisp"));
+  assert.ok(wispUpdate.indexOf("if (!applyDamage()) return;") < wispUpdate.indexOf("applyStun();"));
+});
+
+test("haunted furniture aims from a room table toward a selected noise using a cardinal lane", () => {
+  const lane = getHauntedFurnitureLane(
+    { x: 210, y: 150 },
+    { x: 500, y: 180 },
+    240,
+    48
+  );
+  assert.deepEqual(lane, { x: 210, y: 150, dx: 1, dy: 0, length: 240, width: 48 });
+
+  const vertical = getHauntedFurnitureLane(
+    { x: 210, y: 150 },
+    { x: 220, y: 500 },
+    240,
+    48
+  );
+  assert.deepEqual(vertical, { x: 210, y: 150, dx: 0, dy: 1, length: 240, width: 48 });
+  assert.equal(getHauntedFurnitureLane(null, { x: 0, y: 0 }, 240, 48), null);
+});
+
+test("haunted furniture sweep hits only points in the advancing lane segment", () => {
+  const lane = getHauntedFurnitureLane(
+    { x: 100, y: 100 },
+    { x: 300, y: 100 },
+    240,
+    48
+  );
+  assert.equal(isWithinHauntedFurnitureSweep({ x: 150, y: 120 }, lane, 35, 65), true);
+  assert.equal(isWithinHauntedFurnitureSweep({ x: 150, y: 140 }, lane, 35, 65), false);
+  assert.equal(isWithinHauntedFurnitureSweep({ x: 180, y: 100 }, lane, 35, 65), false);
+  assert.equal(isWithinHauntedFurnitureSweep({ x: 280, y: 100 }, lane, 35, 65), false);
+});
+
+test("haunted furniture is an edge-triggered Entity-only input", async () => {
+  const [protocol, scene, entity] = await Promise.all([
+    readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8")
+  ]);
+  assert.ok(protocol.includes('"hauntFurniture"'));
+  const input = createInputMessage(40, { hauntFurniture: true });
+  assert.equal(isValidInputMessage(input), true);
+  assert.equal(input.keys.hauntFurniture, true);
+  assert.equal(isValidInputMessage({ ...input, x: 500, y: 200 }), false);
+  assert.equal(getPressedNetworkActions(input.keys, {}).hauntFurniture, true);
+  assert.equal(getPressedNetworkActions(input.keys, input.keys).hauntFurniture, false);
+  assert.ok(scene.includes("if (pressed.hauntFurniture) this.activateHauntedFurniture()"));
+  assert.ok(scene.includes("private activateHauntedFurniture(): void"));
+  assert.ok(scene.includes("private updateHauntedFurnitureAttack(time: number): void"));
+  assert.ok(entity.includes("hauntFurniture: this.keys.haunt.isDown"));
+  assert.ok(entity.includes("private requestHauntedFurniture(): void"));
+  assert.ok(entity.includes("F  ·  HAUNT FURNITURE"));
+});
+
+test("haunted furniture uses plan balance and only damages through a visible, unblocked lane", async () => {
+  const [balance, scene] = await Promise.all([
+    readFile(new URL("../src/data/gameData.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8")
+  ]);
+  assert.ok(balance.includes("hauntedFurnitureUnlockDread: 60"));
+  assert.ok(balance.includes("hauntedFurnitureInfluenceCost: 30"));
+  assert.ok(balance.includes("hauntedFurnitureCooldownMs: 25_000"));
+  assert.ok(balance.includes("hauntedFurnitureWarningMs: 1_200"));
+  assert.ok(balance.includes("hauntedFurnitureChargeSpeed: 420"));
+  assert.ok(balance.includes("hauntedFurnitureDamage: 30"));
+  assert.ok(balance.includes("hauntedFurnitureKnockback: 56"));
+  assert.ok(scene.includes("isPointBlockedByWalls(attack.x, attack.y, x, y, walls)"));
+  assert.ok(scene.includes("attack.hitPlayerIds.push(playerId)"));
+  assert.ok(scene.includes("this.applyLocalDamage(BALANCE.entity.hauntedFurnitureDamage, \"haunted furniture\")"));
+  assert.ok(scene.includes("this.applyRemoteDamage(remote, BALANCE.entity.hauntedFurnitureDamage, \"haunted furniture\")"));
+});
+
+test("Explorer snapshots receive temporary furniture warnings but Entity snapshots never receive threat details", () => {
+  const state = {
+    sequence: 70,
+    serverTime: 50_000,
+    remainingMs: 180_000,
+    rooms: [],
+    noiseDots: [],
+    visibleThreats: [{
+      id: "haunt-1",
+      kind: "haunted-furniture",
+      x: 420,
+      y: 300,
+      dx: 1,
+      dy: 0,
+      length: 240,
+      width: 48,
+      state: "warning",
+      warningEndsAt: 51_200,
+      chargeEndsAt: 51_771,
+      expiresAt: 52_221
+    }],
+    entityResources: {
+      influence: 40,
+      influenceCap: 100,
+      dread: 75,
+      wispCooldownMsRemaining: 2_000,
+      hauntedFurnitureCooldownMsRemaining: 25_000
+    },
+    gameEnded: false
+  };
+
+  const explorer = createRoleFilteredSnapshot(state, ROLES.EXPLORER);
+  assert.equal(explorer.visibleThreats[0].kind, "haunted-furniture");
+  assert.equal(explorer.visibleThreats[0].warningEndsAt, 51_200);
+  assert.equal(explorer.visibleThreats[0].dx, 1);
+
+  const entity = createRoleFilteredSnapshot(state, ROLES.ENTITY);
+  assert.equal("visibleThreats" in entity, false);
+  assert.equal("players" in entity, false);
+  assert.equal("loot" in entity, false);
+  assert.equal(entity.entityResources.hauntedFurnitureCooldownMsRemaining, 25_000);
 });

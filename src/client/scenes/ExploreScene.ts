@@ -11,7 +11,19 @@ import { restartSceneIfEnded } from "../../game/runLifecycle.js";
 import { getDropPosition } from "../../game/lootDrop.js";
 import { getPressedNetworkActions } from "../../game/networkActions.js";
 import { getEchoPulseTarget } from "../../game/entitySignals.js";
+import { canWispHit, createWispState, findNearestWispNoise, getWispNextPosition, recordWispHit } from "../../game/wisp.js";
+import { getHauntedFurnitureLane, isWithinHauntedFurnitureSweep } from "../../game/hauntedFurniture.js";
 import { claimLoot, dropLoot, secureLoot } from "../../game/teamLoot.js";
+import {
+  LIFE_STATES,
+  addStun,
+  createHealthState,
+  damageHealth,
+  healHealthState,
+  reviveHealthState,
+  tickHealthState,
+  type HealthState
+} from "../../game/health.js";
 import type { PeerRoom } from "../../net/peerRoom.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
 
@@ -51,6 +63,31 @@ interface TemporarySpot {
   expiresAt: number;
 }
 
+interface EntityWisp {
+  id: string;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  expiresAt: number;
+  lastHitAtByPlayer: Record<string, number>;
+}
+
+interface HauntedFurnitureAttack {
+  id: string;
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  length: number;
+  width: number;
+  warningEndsAt: number;
+  chargeEndsAt: number;
+  expiresAt: number;
+  previousDistance: number;
+  hitPlayerIds: string[];
+}
+
 interface NetworkRemotePlayer {
   id: string;
   displayName: string;
@@ -58,6 +95,13 @@ interface NetworkRemotePlayer {
   keys: Record<string, boolean>;
   updatedAt: number;
   health: number;
+  lifeState: "alive" | "downed" | "respawning";
+  downedMsRemaining: number;
+  respawnMsRemaining: number;
+  protectionMsRemaining: number;
+  stunMsRemaining: number;
+  bandages: number;
+  medkits: number;
   stamina: number;
   sprintLocked: boolean;
   lastMode: string;
@@ -83,7 +127,16 @@ export class ExploreScene extends Phaser.Scene {
   private hudStaminaText!: Phaser.GameObjects.Text;
   private hudPanel!: Phaser.GameObjects.Graphics;
   private hudBars!: Phaser.GameObjects.Graphics;
-  private health = 100;
+  private health: number = BALANCE.explorer.maxHealth;
+  private lifeState: "alive" | "downed" | "respawning" = LIFE_STATES.ALIVE;
+  private downedMsRemaining = 0;
+  private respawnMsRemaining = 0;
+  private protectionMsRemaining = 0;
+  private stunMsRemaining = 0;
+  private bandages = 0;
+  private medkits = 0;
+  private reviveChannels = new Map<string, { targetId: string; progressMs: number }>();
+  private bandageChannels = new Map<string, { targetId: string; progressMs: number }>();
   private prompt!: Phaser.GameObjects.Text;
   private message!: Phaser.GameObjects.Text;
   private mapGraphic!: Phaser.GameObjects.Graphics;
@@ -126,6 +179,14 @@ export class ExploreScene extends Phaser.Scene {
   private nextEntityDreadAt = BALANCE.entity.dreadGainIntervalMs;
   private nextEntitySpotId = 0;
   private entityTemporarySpots: TemporarySpot[] = [];
+  private entityWisp: EntityWisp | null = null;
+  private wispGraphic!: Phaser.GameObjects.Graphics;
+  private nextWispReadyAt = 0;
+  private nextWispId = 0;
+  private hauntedFurnitureAttack: HauntedFurnitureAttack | null = null;
+  private hauntedFurnitureGraphic!: Phaser.GameObjects.Graphics;
+  private nextFurnitureReadyAt = 0;
+  private nextFurnitureId = 0;
 
   private readonly worldWidth = BALANCE.world.columns * BALANCE.world.roomWidth;
   private readonly worldHeight = BALANCE.world.rows * BALANCE.world.roomHeight + BALANCE.world.outsideHeight;
@@ -185,7 +246,16 @@ export class ExploreScene extends Phaser.Scene {
     this.flashlightOn = true;
     this.gateUnlocked = false;
     this.money = 0;
-    this.health = 100;
+    this.health = BALANCE.explorer.maxHealth;
+    this.lifeState = LIFE_STATES.ALIVE;
+    this.downedMsRemaining = 0;
+    this.respawnMsRemaining = 0;
+    this.protectionMsRemaining = 0;
+    this.stunMsRemaining = 0;
+    this.bandages = 0;
+    this.medkits = 0;
+    this.reviveChannels.clear();
+    this.bandageChannels.clear();
     this.stamina = 100;
     this.sprintLocked = false;
     this.carried = null;
@@ -211,6 +281,12 @@ export class ExploreScene extends Phaser.Scene {
     this.nextEntityDreadAt = BALANCE.entity.dreadGainIntervalMs;
     this.nextEntitySpotId = 0;
     this.entityTemporarySpots = [];
+    this.entityWisp = null;
+    this.nextWispReadyAt = 0;
+    this.nextWispId = 0;
+    this.hauntedFurnitureAttack = null;
+    this.nextFurnitureReadyAt = 0;
+    this.nextFurnitureId = 0;
   }
 
   create(data: ExploreSceneData = {}): void {
@@ -252,7 +328,12 @@ export class ExploreScene extends Phaser.Scene {
       drop: Phaser.Input.Keyboard.KeyCodes.G,
       flashlight: Phaser.Input.Keyboard.KeyCodes.F,
       map: Phaser.Input.Keyboard.KeyCodes.M,
-      buy: Phaser.Input.Keyboard.KeyCodes.B
+      buy: Phaser.Input.Keyboard.KeyCodes.B,
+      revive: Phaser.Input.Keyboard.KeyCodes.R,
+      bandage: Phaser.Input.Keyboard.KeyCodes.H,
+      medkit: Phaser.Input.Keyboard.KeyCodes.J,
+      buyBandage: Phaser.Input.Keyboard.KeyCodes.ONE,
+      buyMedkit: Phaser.Input.Keyboard.KeyCodes.TWO
     }) as Record<string, Phaser.Input.Keyboard.Key>;
     this.input.keyboard?.on("keydown", this.handleSceneKeydown, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleSceneShutdown, this);
@@ -275,6 +356,8 @@ export class ExploreScene extends Phaser.Scene {
       .setScale(1 / fogScale)
       .setDepth(40);
     this.flashlightGraphic = this.add.graphics().setDepth(41);
+    this.wispGraphic = this.add.graphics().setDepth(59);
+    this.hauntedFurnitureGraphic = this.add.graphics().setDepth(58);
     this.updateFlashlight();
     this.redrawFog(0);
 
@@ -346,10 +429,13 @@ export class ExploreScene extends Phaser.Scene {
   update(time: number, delta: number): void {
     if (this.ended) return;
 
+    if (this.networkMode !== "client") this.updateLocalHealth(delta);
     this.updateMovement(time, delta);
     if (this.networkMode === "host") {
       this.updateHostRemotePlayers(time, delta);
       this.updateEntityResources(time, delta);
+      this.updateEntityWisp(time, delta);
+      this.updateHauntedFurnitureAttack(time);
       this.entityTemporarySpots = this.entityTemporarySpots.filter((spot) => spot.expiresAt > time);
       if (time >= this.nextNetworkSnapshotAt) {
         this.nextNetworkSnapshotAt = time + 1000 / 15;
@@ -361,6 +447,8 @@ export class ExploreScene extends Phaser.Scene {
 
     this.updateFlashlight();
     this.updateNetworkPlayerVisibility();
+    this.updateEntityWispGraphic(time);
+    this.updateHauntedFurnitureGraphic(time);
     this.redrawFog(time);
     this.updateLootVisibility();
     this.revealCurrentRoom();
@@ -592,6 +680,185 @@ export class ExploreScene extends Phaser.Scene {
     });
   }
 
+  private localHealthState(): HealthState {
+    return {
+      health: this.health,
+      lifeState: this.lifeState,
+      downedMsRemaining: this.downedMsRemaining,
+      respawnMsRemaining: this.respawnMsRemaining,
+      protectionMsRemaining: this.protectionMsRemaining,
+      stunMsRemaining: this.stunMsRemaining
+    };
+  }
+
+  private setLocalHealthState(state: HealthState): void {
+    this.health = state.health;
+    this.lifeState = state.lifeState;
+    this.downedMsRemaining = state.downedMsRemaining;
+    this.respawnMsRemaining = state.respawnMsRemaining;
+    this.protectionMsRemaining = state.protectionMsRemaining;
+    this.stunMsRemaining = state.stunMsRemaining;
+
+    if (this.player?.active) {
+      const body = this.player.body as Phaser.Physics.Arcade.Body | undefined;
+      if (body) {
+        body.enable = this.lifeState !== LIFE_STATES.RESPAWNING;
+        if (!body.enable) body.stop();
+      }
+      this.player.setVisible(this.lifeState !== LIFE_STATES.RESPAWNING);
+      if (this.lifeState === LIFE_STATES.DOWNED) this.player.setTint(0xaaa0a0);
+      else this.player.clearTint();
+    }
+  }
+
+  private remoteHealthState(remote: NetworkRemotePlayer): HealthState {
+    return {
+      health: remote.health,
+      lifeState: remote.lifeState,
+      downedMsRemaining: remote.downedMsRemaining,
+      respawnMsRemaining: remote.respawnMsRemaining,
+      protectionMsRemaining: remote.protectionMsRemaining,
+      stunMsRemaining: remote.stunMsRemaining
+    };
+  }
+
+  private setRemoteHealthState(remote: NetworkRemotePlayer, state: HealthState): void {
+    remote.health = state.health;
+    remote.lifeState = state.lifeState;
+    remote.downedMsRemaining = state.downedMsRemaining;
+    remote.respawnMsRemaining = state.respawnMsRemaining;
+    remote.protectionMsRemaining = state.protectionMsRemaining;
+    remote.stunMsRemaining = state.stunMsRemaining;
+
+    const sprite = remote.sprite as Phaser.Physics.Arcade.Sprite;
+    if (this.networkMode === "host" && sprite.body) {
+      sprite.body.enable = state.lifeState !== LIFE_STATES.RESPAWNING;
+      if (!sprite.body.enable) sprite.setVelocity(0, 0);
+    }
+    if (state.lifeState === LIFE_STATES.RESPAWNING) {
+      sprite.setVisible(false);
+    } else {
+      sprite.setVisible(true);
+      if (state.lifeState === LIFE_STATES.DOWNED) sprite.setTint(0xaaa0a0);
+      else sprite.setTint(this.networkMode === "host" ? 0x9bc6df : 0xffffff);
+    }
+  }
+
+  private cancelMedicalChannelsForPlayer(playerId: string): void {
+    this.reviveChannels.delete(playerId);
+    this.bandageChannels.delete(playerId);
+    for (const [actorId, channel] of this.reviveChannels) {
+      if (channel.targetId === playerId) this.reviveChannels.delete(actorId);
+    }
+    for (const [actorId, channel] of this.bandageChannels) {
+      if (channel.targetId === playerId) this.bandageChannels.delete(actorId);
+    }
+  }
+
+  private addEntityDread(amount: number): void {
+    if (!this.networkRoom || this.networkMode !== "host" || amount <= 0) return;
+    this.entityDread += amount;
+  }
+
+  private applyLocalDamage(amount: number, source: string): boolean {
+    const result = damageHealth(this.localHealthState(), amount, BALANCE.explorer);
+    if (result.appliedDamage <= 0) return false;
+    this.setLocalHealthState(result.state);
+    this.addEntityDread(BALANCE.entity.dreadOnExplorerHit);
+    this.emitInteractionNoise(4);
+
+    if (result.becameDowned) {
+      this.dropCarried();
+      this.cancelMedicalChannelsForPlayer(this.localExplorerId());
+      this.addEntityDread(BALANCE.entity.dreadOnExplorerDowned);
+      this.emitInteractionNoise(4);
+      this.showMessage("DOWNED! Crawl and wait for a teammate with a medkit.", 3200);
+    } else {
+      this.showMessage(source + " hit you for " + result.appliedDamage + " damage.", 1600);
+    }
+    return true;
+  }
+
+  private applyRemoteDamage(remote: NetworkRemotePlayer, amount: number, source: string): boolean {
+    const result = damageHealth(this.remoteHealthState(remote), amount, BALANCE.explorer);
+    if (result.appliedDamage <= 0) return false;
+    this.setRemoteHealthState(remote, result.state);
+    this.addEntityDread(BALANCE.entity.dreadOnExplorerHit);
+    this.emitNoiseAt(remote.sprite.x, remote.sprite.y, 4);
+
+    if (result.becameDowned) {
+      this.dropForRemotePlayer(remote);
+      this.cancelMedicalChannelsForPlayer(remote.id);
+      this.addEntityDread(BALANCE.entity.dreadOnExplorerDowned);
+      this.emitNoiseAt(remote.sprite.x, remote.sprite.y, 4);
+      this.showMessage(remote.displayName + " is down! Revive them with a medkit.", 3000);
+    } else {
+      this.showMessage(remote.displayName + " was hit by " + source + ".", 1500);
+    }
+    return true;
+  }
+
+  private applyLocalStun(durationMs: number): void {
+    this.setLocalHealthState(addStun(this.localHealthState(), durationMs));
+    this.player.setVelocity(0, 0);
+  }
+
+  private applyRemoteStun(remote: NetworkRemotePlayer, durationMs: number): void {
+    this.setRemoteHealthState(remote, addStun(this.remoteHealthState(remote), durationMs));
+    (remote.sprite as Phaser.Physics.Arcade.Sprite).setVelocity(0, 0);
+  }
+
+  private updateLocalHealth(delta: number): void {
+    const tick = tickHealthState(this.localHealthState(), delta, BALANCE.explorer);
+    this.setLocalHealthState(tick.state);
+
+    if (tick.bledOut) {
+      this.showMessage("You bled out. Returning to the van in 20 seconds.", 2500);
+      this.emitInteractionNoise(3);
+    }
+    if (tick.respawned) {
+      this.player.setPosition(this.vanX, this.vanY + 8).setVisible(true).clearTint();
+      this.showMessage("Recovered at the van with 50 HP.", 2200);
+    }
+
+    if (this.lifeState === LIFE_STATES.ALIVE && this.isAtVan() && this.health < BALANCE.explorer.maxHealth) {
+      const healed = healHealthState(
+        this.localHealthState(),
+        BALANCE.explorer.vanHealPerSecond * delta / 1000,
+        BALANCE.explorer.maxHealth
+      );
+      this.setLocalHealthState(healed.state);
+    }
+  }
+
+  private updateRemoteHealth(remote: NetworkRemotePlayer, delta: number): void {
+    const tick = tickHealthState(this.remoteHealthState(remote), delta, BALANCE.explorer);
+    this.setRemoteHealthState(remote, tick.state);
+
+    if (tick.bledOut) {
+      this.showMessage(remote.displayName + " bled out. They will recover at the van.", 2200);
+    }
+    if (tick.respawned) {
+      const remoteIndex = Math.max(0, [...this.remotePlayers.keys()].indexOf(remote.id));
+      remote.sprite.setPosition(this.vanX + 42 + remoteIndex * 22, this.vanY + 8);
+      remote.sprite.setVisible(true).setTint(0x9bc6df);
+      this.showMessage(remote.displayName + " recovered at the van.", 1800);
+    }
+
+    if (
+      remote.lifeState === LIFE_STATES.ALIVE &&
+      this.isAtVanPosition(remote.sprite.x, remote.sprite.y) &&
+      remote.health < BALANCE.explorer.maxHealth
+    ) {
+      const healed = healHealthState(
+        this.remoteHealthState(remote),
+        BALANCE.explorer.vanHealPerSecond * delta / 1000,
+        BALANCE.explorer.maxHealth
+      );
+      this.setRemoteHealthState(remote, healed.state);
+    }
+  }
+
   private updateMovement(time: number, delta: number): void {
     let dx = 0;
     let dy = 0;
@@ -601,9 +868,12 @@ export class ExploreScene extends Phaser.Scene {
     if (this.keys.down.isDown || this.keys.arrowDown.isDown) dy += 1;
 
     const moving = dx !== 0 || dy !== 0;
-    const sneaking = this.keys.sneak.isDown;
-    const sprintRequested = !sneaking && this.keys.sprint.isDown && moving;
+    const downed = this.lifeState === LIFE_STATES.DOWNED;
+    const respawning = this.lifeState === LIFE_STATES.RESPAWNING;
+    const sneaking = !downed && this.keys.sneak.isDown;
+    const sprintRequested = !downed && !respawning && !sneaking && this.keys.sprint.isDown && moving;
     const sprinting = canSprint(sprintRequested, this.stamina, this.sprintLocked);
+    const stunned = this.stunMsRemaining > 0;
     const networkClient = this.networkMode === "client" && this.networkRoom !== null;
 
     if (networkClient) {
@@ -616,41 +886,79 @@ export class ExploreScene extends Phaser.Scene {
         sprint: this.keys.sprint.isDown,
         interact: this.keys.interact.isDown,
         drop: this.keys.drop.isDown,
-        buy: this.keys.buy.isDown
+        buy: this.keys.buy.isDown,
+        revive: this.keys.revive.isDown,
+        bandage: this.keys.bandage.isDown,
+        medkit: this.keys.medkit.isDown,
+        buyBandage: this.keys.buyBandage.isDown,
+        buyMedkit: this.keys.buyMedkit.isDown
       });
       // The client never simulates its own position; it renders the host's
       // authoritative snapshots below.
       this.player.setVelocity(0, 0);
-      this.lastMode = moving ? (sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking") : "Resting";
+      this.lastMode = downed ? "DOWNED" : respawning ? "RESPAWNING" :
+        moving ? (sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking") : "Resting";
     } else {
-      const speed = sneaking
-        ? BALANCE.explorer.sneakSpeed
-        : sprinting
-          ? BALANCE.explorer.sprintSpeed
-          : BALANCE.explorer.walkSpeed;
+      const speed = respawning || stunned
+        ? 0
+        : downed
+          ? BALANCE.explorer.downedCrawlSpeed
+          : sneaking
+            ? BALANCE.explorer.sneakSpeed
+            : sprinting
+              ? BALANCE.explorer.sprintSpeed
+              : BALANCE.explorer.walkSpeed;
 
-      if (moving) {
+      if (moving && speed > 0) {
         const direction = new Phaser.Math.Vector2(dx, dy).normalize();
         this.player.setVelocity(direction.x * speed, direction.y * speed);
-        this.lastMode = sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking";
+        this.lastMode = downed ? "DOWNED" : sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking";
       } else {
         this.player.setVelocity(0, 0);
-        this.lastMode = "Resting";
+        this.lastMode = downed ? "DOWNED" : respawning ? "RESPAWNING" : stunned ? "STUNNED" : "Resting";
       }
 
-      const staminaState = updateStamina(
-        this.stamina,
-        this.sprintLocked,
-        sprinting,
+      if (!downed && !respawning) {
+        const staminaState = updateStamina(
+          this.stamina,
+          this.sprintLocked,
+          sprinting,
+          delta,
+          BALANCE.explorer.staminaSeconds,
+          BALANCE.explorer.staminaRecoverySeconds
+        );
+        this.stamina = staminaState.stamina;
+        this.sprintLocked = staminaState.sprintLocked;
+      }
+
+      this.updateReviveChannel(
+        this.localExplorerId(),
+        this.player.x,
+        this.player.y,
+        this.keys.revive.isDown,
         delta,
-        BALANCE.explorer.staminaSeconds,
-        BALANCE.explorer.staminaRecoverySeconds
+        moving
       );
-      this.stamina = staminaState.stamina;
-      this.sprintLocked = staminaState.sprintLocked;
+      this.updateBandageChannel(
+        this.localExplorerId(),
+        this.player.x,
+        this.player.y,
+        this.keys.bandage.isDown,
+        delta,
+        moving
+      );
+      if (this.lifeState === LIFE_STATES.ALIVE && Phaser.Input.Keyboard.JustDown(this.keys.medkit)) {
+        this.useMedkitByActor(this.localExplorerId(), this.player.x, this.player.y);
+      }
+      if (this.lifeState === LIFE_STATES.ALIVE && Phaser.Input.Keyboard.JustDown(this.keys.buyBandage)) {
+        this.buyBandageAt(this.player.x, this.player.y);
+      }
+      if (this.lifeState === LIFE_STATES.ALIVE && Phaser.Input.Keyboard.JustDown(this.keys.buyMedkit)) {
+        this.buyMedkitAt(this.player.x, this.player.y);
+      }
     }
 
-    if (moving) {
+    if (moving && this.lifeState !== LIFE_STATES.RESPAWNING && this.stunMsRemaining <= 0) {
       const interval = sneaking ? BALANCE.audio.sneakStepMs : sprinting ? BALANCE.audio.sprintStepMs : BALANCE.audio.walkStepMs;
       if (time >= this.nextFootstepAt) {
         this.nextFootstepAt = time + interval;
@@ -680,9 +988,11 @@ export class ExploreScene extends Phaser.Scene {
       this.mapOpen = !this.mapOpen;
       this.refreshMap();
     }
-    if (!networkClient && Phaser.Input.Keyboard.JustDown(this.keys.interact)) this.interact();
-    if (!networkClient && Phaser.Input.Keyboard.JustDown(this.keys.drop)) this.dropCarried();
-    if (!networkClient && Phaser.Input.Keyboard.JustDown(this.keys.buy)) this.buyGateKey();
+    if (!networkClient && this.lifeState === LIFE_STATES.ALIVE) {
+      if (Phaser.Input.Keyboard.JustDown(this.keys.interact)) this.interact();
+      if (Phaser.Input.Keyboard.JustDown(this.keys.drop)) this.dropCarried();
+      if (Phaser.Input.Keyboard.JustDown(this.keys.buy)) this.buyGateKey();
+    }
   }
 
   private setupNetworkRoom(): void {
@@ -695,6 +1005,8 @@ export class ExploreScene extends Phaser.Scene {
           const pressed = getPressedNetworkActions(input.keys, this.entityInputKeys);
           this.entityInputKeys = input.keys;
           if (pressed.entityPulse) this.activateEntityPulse();
+          if (pressed.summonWisp) this.activateEntityWisp();
+          if (pressed.hauntFurniture) this.activateHauntedFurniture();
           return;
         }
         if (input.role !== "explorer") return;
@@ -735,6 +1047,7 @@ export class ExploreScene extends Phaser.Scene {
     for (const [playerId, remote] of this.remotePlayers) {
       if (rosterIds.has(playerId)) continue;
       if (remote.carriedItemId) this.dropForRemotePlayer(remote);
+      this.cancelMedicalChannelsForPlayer(playerId);
       remote.sprite.destroy();
       this.remotePlayers.delete(playerId);
       this.remotePlayerInputs.delete(playerId);
@@ -767,10 +1080,17 @@ export class ExploreScene extends Phaser.Scene {
       sprite,
       keys: {},
       updatedAt: 0,
+      health: BALANCE.explorer.maxHealth,
+      lifeState: LIFE_STATES.ALIVE,
+      downedMsRemaining: 0,
+      respawnMsRemaining: 0,
+      protectionMsRemaining: 0,
+      stunMsRemaining: 0,
+      bandages: 0,
+      medkits: 0,
       stamina: 100,
       sprintLocked: false,
       lastMode: "Walking",
-      health: 100,
       targetX: x,
       targetY: y,
       nextNoiseAt: 0
@@ -788,6 +1108,12 @@ export class ExploreScene extends Phaser.Scene {
       const keys = input && time - input.updatedAt <= 350 ? input.keys : {};
       const pressedActions = getPressedNetworkActions(keys, remote.keys);
       remote.keys = keys;
+      this.updateRemoteHealth(remote, delta);
+
+      const sprite = remote.sprite as Phaser.Physics.Arcade.Sprite;
+      const downed = remote.lifeState === LIFE_STATES.DOWNED;
+      const respawning = remote.lifeState === LIFE_STATES.RESPAWNING;
+      const stunned = remote.stunMsRemaining > 0;
 
       let dx = 0;
       let dy = 0;
@@ -797,38 +1123,42 @@ export class ExploreScene extends Phaser.Scene {
       if (keys.down) dy += 1;
 
       const moving = dx !== 0 || dy !== 0;
-      const sneaking = keys.sneak === true;
-      const sprinting = canSprint(!sneaking && keys.sprint === true && moving, remote.stamina, remote.sprintLocked);
-      const speed = sneaking
-        ? BALANCE.explorer.sneakSpeed
-        : sprinting
-          ? BALANCE.explorer.sprintSpeed
-          : BALANCE.explorer.walkSpeed;
-      const sprite = remote.sprite as Phaser.Physics.Arcade.Sprite;
+      const sneaking = !downed && keys.sneak === true;
+      const sprinting = !downed && !respawning && !stunned &&
+        canSprint(!sneaking && keys.sprint === true && moving, remote.stamina, remote.sprintLocked);
+      const speed = respawning || stunned
+        ? 0
+        : downed
+          ? BALANCE.explorer.downedCrawlSpeed
+          : sneaking
+            ? BALANCE.explorer.sneakSpeed
+            : sprinting
+              ? BALANCE.explorer.sprintSpeed
+              : BALANCE.explorer.walkSpeed;
 
-      if (moving) {
+      if (moving && speed > 0) {
         const direction = new Phaser.Math.Vector2(dx, dy).normalize();
         sprite.setVelocity(direction.x * speed, direction.y * speed);
-        remote.lastMode = sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking";
+        remote.lastMode = downed ? "DOWNED" : sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking";
       } else {
         sprite.setVelocity(0, 0);
-        remote.lastMode = "Resting";
+        remote.lastMode = downed ? "DOWNED" : respawning ? "RESPAWNING" : stunned ? "STUNNED" : "Resting";
       }
 
-      const staminaState = updateStamina(
-        remote.stamina,
-        remote.sprintLocked,
-        sprinting,
-        delta,
-        BALANCE.explorer.staminaSeconds,
-        BALANCE.explorer.staminaRecoverySeconds
-      );
-      remote.stamina = staminaState.stamina;
-      remote.sprintLocked = staminaState.sprintLocked;
+      if (!downed && !respawning) {
+        const staminaState = updateStamina(
+          remote.stamina,
+          remote.sprintLocked,
+          sprinting,
+          delta,
+          BALANCE.explorer.staminaSeconds,
+          BALANCE.explorer.staminaRecoverySeconds
+        );
+        remote.stamina = staminaState.stamina;
+        remote.sprintLocked = staminaState.sprintLocked;
+      }
 
-      // Remote walking and sprinting create the same host-owned noise events
-      // as local movement, so the future Entity role will hear the whole team.
-      if (moving && !sneaking && time >= remote.nextNoiseAt) {
+      if (moving && !respawning && !stunned && time >= remote.nextNoiseAt) {
         this.noiseEvents.push({
           x: sprite.x,
           y: sprite.y,
@@ -839,9 +1169,16 @@ export class ExploreScene extends Phaser.Scene {
         remote.nextNoiseAt = time + (sprinting ? 350 : 650);
       }
 
-      if (pressedActions.interact) this.interactForRemotePlayer(remote);
-      if (pressedActions.drop) this.dropForRemotePlayer(remote);
-      if (pressedActions.buy) this.buyGateKeyAt(sprite.x, sprite.y);
+      if (remote.lifeState === LIFE_STATES.ALIVE) {
+        if (pressedActions.interact) this.interactForRemotePlayer(remote);
+        if (pressedActions.drop) this.dropForRemotePlayer(remote);
+        if (pressedActions.buy) this.buyGateKeyAt(sprite.x, sprite.y);
+        if (pressedActions.medkit) this.useMedkitByActor(remote.id, sprite.x, sprite.y);
+        if (pressedActions.buyBandage) this.buyBandageAt(sprite.x, sprite.y, remote);
+        if (pressedActions.buyMedkit) this.buyMedkitAt(sprite.x, sprite.y, remote);
+      }
+      this.updateReviveChannel(remote.id, sprite.x, sprite.y, keys.revive === true, delta, moving);
+      this.updateBandageChannel(remote.id, sprite.x, sprite.y, keys.bandage === true, delta, moving);
       this.updateRemoteCarriedLootVisual(remote);
     }
   }
@@ -876,6 +1213,236 @@ export class ExploreScene extends Phaser.Scene {
       .setDepth(62)
       .setAlpha(1)
       .setVisible(remote.sprite.visible);
+  }
+
+  private localExplorerId(): string {
+    return this.networkRoom?.localPlayer.id ?? "solo-host";
+  }
+
+  private findNearestDownedTeammate(
+    actorId: string,
+    x: number,
+    y: number
+  ): { id: string; distance: number } | null {
+    let nearest: { id: string; distance: number } | null = null;
+    const localId = this.localExplorerId();
+
+    if (localId !== actorId && this.lifeState === LIFE_STATES.DOWNED) {
+      const distance = Phaser.Math.Distance.Between(x, y, this.player.x, this.player.y);
+      const blocked = isPointBlockedByWalls(x, y, this.player.x, this.player.y, this.getVisionWallBounds());
+      if (distance <= BALANCE.explorer.reviveRange && !blocked) nearest = { id: localId, distance };
+    }
+
+    for (const remote of this.remotePlayers.values()) {
+      if (remote.id === actorId || remote.lifeState !== LIFE_STATES.DOWNED) continue;
+      const distance = Phaser.Math.Distance.Between(x, y, remote.sprite.x, remote.sprite.y);
+      const blocked = isPointBlockedByWalls(x, y, remote.sprite.x, remote.sprite.y, this.getVisionWallBounds());
+      if (distance > BALANCE.explorer.reviveRange || blocked) continue;
+      if (!nearest || distance < nearest.distance) nearest = { id: remote.id, distance };
+    }
+    return nearest;
+  }
+
+  private findNearestInjuredTeammate(
+    actorId: string,
+    x: number,
+    y: number
+  ): { id: string; distance: number } | null {
+    let nearest: { id: string; distance: number } | null = null;
+    const localId = this.localExplorerId();
+
+    if (this.lifeState === LIFE_STATES.ALIVE && this.health < BALANCE.explorer.maxHealth) {
+      const distance = Phaser.Math.Distance.Between(x, y, this.player.x, this.player.y);
+      const blocked = isPointBlockedByWalls(x, y, this.player.x, this.player.y, this.getVisionWallBounds());
+      if (distance <= BALANCE.explorer.bandageRange && !blocked) nearest = { id: localId, distance };
+    }
+
+    for (const remote of this.remotePlayers.values()) {
+      if (remote.lifeState !== LIFE_STATES.ALIVE || remote.health >= BALANCE.explorer.maxHealth) continue;
+      const distance = Phaser.Math.Distance.Between(x, y, remote.sprite.x, remote.sprite.y);
+      const blocked = isPointBlockedByWalls(x, y, remote.sprite.x, remote.sprite.y, this.getVisionWallBounds());
+      if (distance > BALANCE.explorer.bandageRange || blocked) continue;
+      if (!nearest || distance < nearest.distance) nearest = { id: remote.id, distance };
+    }
+    return nearest;
+  }
+
+  private actorMedicalInventory(actorId: string): { bandages: number; medkits: number } | null {
+    if (actorId === this.localExplorerId()) {
+      return { bandages: this.bandages, medkits: this.medkits };
+    }
+    const remote = this.remotePlayers.get(actorId);
+    return remote ? { bandages: remote.bandages, medkits: remote.medkits } : null;
+  }
+
+  private changeActorMedicalInventory(actorId: string, field: "bandages" | "medkits", delta: number): void {
+    if (actorId === this.localExplorerId()) {
+      this[field] = Math.max(0, this[field] + delta);
+      return;
+    }
+    const remote = this.remotePlayers.get(actorId);
+    if (remote) remote[field] = Math.max(0, remote[field] + delta);
+  }
+
+  private setHealthStateForPlayer(playerId: string, state: HealthState): void {
+    if (playerId === this.localExplorerId()) {
+      this.setLocalHealthState(state);
+      return;
+    }
+    const remote = this.remotePlayers.get(playerId);
+    if (remote) this.setRemoteHealthState(remote, state);
+  }
+
+  private healthStateForPlayer(playerId: string): HealthState | null {
+    if (playerId === this.localExplorerId()) return this.localHealthState();
+    const remote = this.remotePlayers.get(playerId);
+    return remote ? this.remoteHealthState(remote) : null;
+  }
+
+  private updateReviveChannel(
+    actorId: string,
+    actorX: number,
+    actorY: number,
+    held: boolean,
+    delta: number,
+    moving: boolean
+  ): void {
+    const actorState = this.healthStateForPlayer(actorId);
+    const inventory = this.actorMedicalInventory(actorId);
+    if (!held || moving || !actorState || actorState.lifeState !== LIFE_STATES.ALIVE ||
+        actorState.stunMsRemaining > 0 || !inventory || inventory.medkits <= 0) {
+      this.reviveChannels.delete(actorId);
+      return;
+    }
+
+    const target = this.findNearestDownedTeammate(actorId, actorX, actorY);
+    if (!target) {
+      this.reviveChannels.delete(actorId);
+      return;
+    }
+
+    let channel = this.reviveChannels.get(actorId);
+    if (!channel || channel.targetId !== target.id) {
+      channel = { targetId: target.id, progressMs: 0 };
+      this.reviveChannels.set(actorId, channel);
+    }
+    channel.progressMs += Math.max(0, delta);
+
+    if (channel.progressMs < BALANCE.explorer.reviveChannelMs) return;
+
+    const targetState = this.healthStateForPlayer(target.id);
+    const revived = targetState ? reviveHealthState(targetState, BALANCE.explorer) : null;
+    if (!revived) {
+      this.reviveChannels.delete(actorId);
+      return;
+    }
+
+    this.changeActorMedicalInventory(actorId, "medkits", -1);
+    this.setHealthStateForPlayer(target.id, revived);
+    this.reviveChannels.delete(actorId);
+    this.emitNoiseAt(actorX, actorY, 4);
+    const targetRemote = this.remotePlayers.get(target.id);
+    const targetName = target.id === this.localExplorerId()
+      ? "you"
+      : targetRemote?.displayName ?? "your teammate";
+    const actorRemote = this.remotePlayers.get(actorId);
+    const actorName = actorId === this.localExplorerId() ? "You" : actorRemote?.displayName ?? "A teammate";
+    this.showMessage(actorName + " revived " + targetName + "!", 2200);
+  }
+
+  private updateBandageChannel(
+    actorId: string,
+    actorX: number,
+    actorY: number,
+    held: boolean,
+    delta: number,
+    moving: boolean
+  ): void {
+    const actorState = this.healthStateForPlayer(actorId);
+    const inventory = this.actorMedicalInventory(actorId);
+    if (!held || moving || !actorState || actorState.lifeState !== LIFE_STATES.ALIVE ||
+        actorState.stunMsRemaining > 0 || !inventory || inventory.bandages <= 0) {
+      this.bandageChannels.delete(actorId);
+      return;
+    }
+
+    const target = this.findNearestInjuredTeammate(actorId, actorX, actorY);
+    if (!target) {
+      this.bandageChannels.delete(actorId);
+      return;
+    }
+
+    let channel = this.bandageChannels.get(actorId);
+    if (!channel || channel.targetId !== target.id) {
+      channel = { targetId: target.id, progressMs: 0 };
+      this.bandageChannels.set(actorId, channel);
+    }
+    channel.progressMs += Math.max(0, delta);
+    if (channel.progressMs < BALANCE.explorer.bandageChannelMs) return;
+
+    const targetState = this.healthStateForPlayer(target.id);
+    const healed = targetState
+      ? healHealthState(targetState, BALANCE.explorer.bandageHeal, BALANCE.explorer.maxHealth)
+      : null;
+    if (!healed || healed.healed <= 0) {
+      this.bandageChannels.delete(actorId);
+      return;
+    }
+
+    this.changeActorMedicalInventory(actorId, "bandages", -1);
+    this.setHealthStateForPlayer(target.id, healed.state);
+    this.bandageChannels.delete(actorId);
+    this.emitNoiseAt(actorX, actorY, 2);
+    this.showMessage("Bandage used. Restored " + Math.round(healed.healed) + " HP.", 1800);
+  }
+
+  private useMedkitByActor(actorId: string, actorX: number, actorY: number): void {
+    const inventory = this.actorMedicalInventory(actorId);
+    if (!inventory || inventory.medkits <= 0) return;
+
+    const target = this.findNearestInjuredTeammate(actorId, actorX, actorY);
+    if (!target) {
+      this.showMessage("No injured Explorer is close enough for a medkit.", 1500);
+      return;
+    }
+
+    const targetState = this.healthStateForPlayer(target.id);
+    if (!targetState) return;
+    const healed = healHealthState(targetState, BALANCE.explorer.medkitHeal, BALANCE.explorer.maxHealth);
+    if (healed.healed <= 0) return;
+
+    this.changeActorMedicalInventory(actorId, "medkits", -1);
+    this.setHealthStateForPlayer(target.id, healed.state);
+    this.emitNoiseAt(actorX, actorY, 2);
+    const targetRemote = this.remotePlayers.get(target.id);
+    const targetName = target.id === this.localExplorerId()
+      ? "yourself"
+      : targetRemote?.displayName ?? "your teammate";
+    this.showMessage("Medkit used on " + targetName + ". Restored " + Math.round(healed.healed) + " HP.", 1800);
+  }
+
+  private buyBandageAt(x: number, y: number, buyer?: NetworkRemotePlayer): void {
+    if (!this.isAtVanPosition(x, y)) return;
+    if (this.money < BALANCE.shop.bandagePrice) {
+      this.showMessage("A bandage costs $" + BALANCE.shop.bandagePrice + ".", 1500);
+      return;
+    }
+    this.money -= BALANCE.shop.bandagePrice;
+    if (buyer) buyer.bandages += 1;
+    else this.bandages += 1;
+    this.showMessage("Bandage purchased. Hold H for 2.5 seconds to heal 30 HP.", 1800);
+  }
+
+  private buyMedkitAt(x: number, y: number, buyer?: NetworkRemotePlayer): void {
+    if (!this.isAtVanPosition(x, y)) return;
+    if (this.money < BALANCE.shop.medkitPrice) {
+      this.showMessage("A medkit costs $" + BALANCE.shop.medkitPrice + ".", 1500);
+      return;
+    }
+    this.money -= BALANCE.shop.medkitPrice;
+    if (buyer) buyer.medkits += 1;
+    else this.medkits += 1;
+    this.showMessage("Medkit purchased. Hold R near a downed teammate to revive.", 1800);
   }
 
   private interactForRemotePlayer(remote: NetworkRemotePlayer): void {
@@ -949,6 +1516,56 @@ export class ExploreScene extends Phaser.Scene {
     if (Number.isFinite(snapshot.teamMoney)) this.money = Math.max(0, Number(snapshot.teamMoney));
     if (snapshot.gateUnlocked === true && !this.gateUnlocked) this.applyGateUnlocked();
 
+    const threats = Array.isArray(snapshot.visibleThreats)
+      ? snapshot.visibleThreats as Array<Record<string, unknown>>
+      : [];
+    const wispThreat = threats.find((threat) =>
+      threat.kind === "wisp" &&
+      threat.state === "active" &&
+      typeof threat.id === "string" &&
+      Number.isFinite(threat.x) &&
+      Number.isFinite(threat.y) &&
+      Number.isFinite(threat.expiresAt)
+    );
+    this.entityWisp = wispThreat
+      ? {
+          id: String(wispThreat.id),
+          x: Number(wispThreat.x),
+          y: Number(wispThreat.y),
+          targetX: Number(wispThreat.x),
+          targetY: Number(wispThreat.y),
+          expiresAt: this.time.now + Math.max(0, Number(wispThreat.expiresAt) - Number(snapshot.serverTime ?? 0)),
+          lastHitAtByPlayer: {}
+        }
+      : null;
+
+    const furnitureThreat = threats.find((threat) =>
+      threat.kind === "haunted-furniture" &&
+      typeof threat.id === "string" &&
+      Number.isFinite(threat.x) && Number.isFinite(threat.y) &&
+      Number.isFinite(threat.dx) && Number.isFinite(threat.dy) &&
+      Number.isFinite(threat.length) && Number.isFinite(threat.width) &&
+      Number.isFinite(threat.warningEndsAt) && Number.isFinite(threat.chargeEndsAt) &&
+      Number.isFinite(threat.expiresAt)
+    );
+    const serverTime = Number.isFinite(snapshot.serverTime) ? Number(snapshot.serverTime) : 0;
+    this.hauntedFurnitureAttack = furnitureThreat
+      ? {
+          id: String(furnitureThreat.id),
+          x: Number(furnitureThreat.x),
+          y: Number(furnitureThreat.y),
+          dx: Number(furnitureThreat.dx),
+          dy: Number(furnitureThreat.dy),
+          length: Number(furnitureThreat.length),
+          width: Number(furnitureThreat.width),
+          warningEndsAt: this.time.now + Math.max(0, Number(furnitureThreat.warningEndsAt) - serverTime),
+          chargeEndsAt: this.time.now + Math.max(0, Number(furnitureThreat.chargeEndsAt) - serverTime),
+          expiresAt: this.time.now + Math.max(0, Number(furnitureThreat.expiresAt) - serverTime),
+          previousDistance: 0,
+          hitPlayerIds: []
+        }
+      : null;
+
     if (Array.isArray(snapshot.loot)) {
       const knownLoot = new Map(this.loot.map((item) => [item.id, item]));
       for (const rawItem of snapshot.loot as Array<Record<string, unknown>>) {
@@ -978,9 +1595,23 @@ export class ExploreScene extends Phaser.Scene {
       const x = Number(player.x);
       const y = Number(player.y);
       const carryingId = typeof player.carryingId === "string" ? player.carryingId : undefined;
+      const lifeState = player.lifeState === LIFE_STATES.DOWNED || player.lifeState === LIFE_STATES.RESPAWNING
+        ? player.lifeState
+        : LIFE_STATES.ALIVE;
+      const healthState: HealthState = {
+        health: Number.isFinite(player.health) ? Phaser.Math.Clamp(Number(player.health), 0, BALANCE.explorer.maxHealth) : BALANCE.explorer.maxHealth,
+        lifeState,
+        downedMsRemaining: Number.isFinite(player.downedMsRemaining) ? Math.max(0, Number(player.downedMsRemaining)) : 0,
+        respawnMsRemaining: Number.isFinite(player.respawnMsRemaining) ? Math.max(0, Number(player.respawnMsRemaining)) : 0,
+        protectionMsRemaining: Number.isFinite(player.protectionMsRemaining) ? Math.max(0, Number(player.protectionMsRemaining)) : 0,
+        stunMsRemaining: Number.isFinite(player.stunMsRemaining) ? Math.max(0, Number(player.stunMsRemaining)) : 0
+      };
+
       if (playerId === this.networkRoom.localPlayer.id) {
         this.localNetworkTarget = { x, y };
-        if (Number.isFinite(player.health)) this.health = Phaser.Math.Clamp(Number(player.health), 0, 100);
+        this.setLocalHealthState(healthState);
+        if (Number.isFinite(player.bandages)) this.bandages = Math.max(0, Math.floor(Number(player.bandages)));
+        if (Number.isFinite(player.medkits)) this.medkits = Math.max(0, Math.floor(Number(player.medkits)));
         if (Number.isFinite(player.stamina)) this.stamina = Number(player.stamina);
         this.carried = this.findLootById(carryingId);
         if (this.carried) this.carried.carrierId = playerId;
@@ -993,7 +1624,9 @@ export class ExploreScene extends Phaser.Scene {
       remote.displayName = String(player.name ?? remote.displayName);
       remote.targetX = x;
       remote.targetY = y;
-      if (Number.isFinite(player.health)) remote.health = Number(player.health);
+      this.setRemoteHealthState(remote, healthState);
+      if (Number.isFinite(player.bandages)) remote.bandages = Math.max(0, Math.floor(Number(player.bandages)));
+      if (Number.isFinite(player.medkits)) remote.medkits = Math.max(0, Math.floor(Number(player.medkits)));
       if (Number.isFinite(player.stamina)) remote.stamina = Number(player.stamina);
       if (typeof player.status === "string") remote.lastMode = player.status;
       remote.carriedItemId = carryingId;
@@ -1039,7 +1672,11 @@ export class ExploreScene extends Phaser.Scene {
       );
       const blocked = this.isPointBlockedByWall(remote.sprite.x, remote.sprite.y, walls);
       const illuminated = this.isInsideFlashlight(remote.sprite.x, remote.sprite.y);
-      remote.sprite.setVisible(!blocked && (distance <= ambientRadius || illuminated));
+      remote.sprite.setVisible(
+        remote.lifeState !== LIFE_STATES.RESPAWNING &&
+        !blocked &&
+        (distance <= ambientRadius || illuminated)
+      );
     }
   }
 
@@ -1055,7 +1692,7 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private activateEntityPulse(): void {
-    if (this.networkMode !== "host" || !this.networkRoom) return;
+    if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;
     if (this.entityInfluence < BALANCE.entity.echoPulseCost) return;
 
     const now = this.time.now;
@@ -1071,14 +1708,299 @@ export class ExploreScene extends Phaser.Scene {
     });
   }
 
+  private activateEntityWisp(): void {
+    if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;
+    const now = this.time.now;
+
+    if (this.entityDread < BALANCE.entity.wispUnlockDread) return;
+    if (now < this.nextWispReadyAt) return;
+    if (this.entityWisp && this.entityWisp.expiresAt > now) return;
+    if (this.entityInfluence < BALANCE.entity.wispInfluenceCost) return;
+
+    // The Wisp enters at the mansion's central hall, then hunts noise traces.
+    // It never spawns at, or receives, a live Explorer position.
+    const spawn = {
+      x: this.worldWidth / 2,
+      y: this.worldHeight / 2
+    };
+
+    this.entityInfluence -= BALANCE.entity.wispInfluenceCost;
+    this.nextWispReadyAt = now + BALANCE.entity.wispSummonCooldownMs;
+    this.entityWisp = createWispState(
+      "wisp-" + (++this.nextWispId),
+      spawn.x,
+      spawn.y,
+      now,
+      BALANCE.entity.wispDurationMs
+    );
+  }
+
+  private updateEntityWisp(time: number, delta: number): void {
+    const wisp = this.entityWisp;
+    if (!wisp) return;
+    if (wisp.expiresAt <= time) {
+      this.entityWisp = null;
+      return;
+    }
+
+    const target = findNearestWispNoise(this.noiseEvents, wisp.x, wisp.y, time);
+    if (target) {
+      wisp.targetX = target.x;
+      wisp.targetY = target.y;
+    }
+    const walls = this.getVisionWallBounds();
+    const next = getWispNextPosition(
+      wisp.x,
+      wisp.y,
+      wisp.targetX,
+      wisp.targetY,
+      delta,
+      BALANCE.entity.wispSpeed,
+      (fromX, fromY, toX, toY) =>
+        isPointBlockedByWalls(fromX, fromY, toX, toY, walls)
+    );
+    wisp.x = next.x;
+    wisp.y = next.y;
+
+    const attackIfClose = (
+      playerId: string,
+      x: number,
+      y: number,
+      lifeState: string,
+      applyDamage: () => boolean,
+      applyStun: () => void
+    ) => {
+      if (lifeState !== LIFE_STATES.ALIVE) return;
+      if (Phaser.Math.Distance.Between(wisp.x, wisp.y, x, y) > BALANCE.entity.wispTouchRadius) return;
+      if (isPointBlockedByWalls(wisp.x, wisp.y, x, y, this.getVisionWallBounds())) return;
+      const currentWisp = this.entityWisp;
+      if (!currentWisp || !canWispHit(currentWisp, playerId, time, BALANCE.entity.wispHitCooldownMs)) return;
+
+      // A fresh revive-protection window prevents both damage and its stun.
+      if (!applyDamage()) return;
+      this.entityWisp = recordWispHit(currentWisp, playerId, time);
+      applyStun();
+    };
+
+    attackIfClose(
+      this.localExplorerId(),
+      this.player.x,
+      this.player.y,
+      this.lifeState,
+      () => this.applyLocalDamage(BALANCE.entity.wispDamage, "the Wisp"),
+      () => this.applyLocalStun(BALANCE.entity.wispStunMs)
+    );
+
+    for (const remote of this.remotePlayers.values()) {
+      attackIfClose(
+        remote.id,
+        remote.sprite.x,
+        remote.sprite.y,
+        remote.lifeState,
+        () => this.applyRemoteDamage(remote, BALANCE.entity.wispDamage, "the Wisp"),
+        () => this.applyRemoteStun(remote, BALANCE.entity.wispStunMs)
+      );
+    }
+  }
+
+  private activateHauntedFurniture(): void {
+    if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;
+    const now = this.time.now;
+    if (this.entityDread < BALANCE.entity.hauntedFurnitureUnlockDread) return;
+    if (now < this.nextFurnitureReadyAt) return;
+    if (this.hauntedFurnitureAttack && this.hauntedFurnitureAttack.expiresAt > now) return;
+    if (this.entityInfluence < BALANCE.entity.hauntedFurnitureInfluenceCost) return;
+
+    const noise = getEchoPulseTarget(this.noiseEvents, now);
+    if (!noise) return;
+
+    // Each room's centre table is a valid furniture anchor. The Entity chooses
+    // the anchor nearest a noise trace, not a live Explorer position.
+    let furniture = { x: this.worldWidth / 2, y: this.worldHeight / 2 };
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    for (const room of ROOMS) {
+      const candidate = {
+        x: (room.column + 0.5) * BALANCE.world.roomWidth,
+        y: (room.row + 0.5) * BALANCE.world.roomHeight
+      };
+      const distance = Phaser.Math.Distance.Between(candidate.x, candidate.y, noise.x, noise.y);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        furniture = candidate;
+      }
+    }
+
+    const lane = getHauntedFurnitureLane(
+      furniture,
+      noise,
+      BALANCE.entity.hauntedFurnitureLength,
+      BALANCE.entity.hauntedFurnitureLaneWidth
+    );
+    if (!lane) return;
+
+    this.entityInfluence -= BALANCE.entity.hauntedFurnitureInfluenceCost;
+    this.nextFurnitureReadyAt = now + BALANCE.entity.hauntedFurnitureCooldownMs;
+    const warningEndsAt = now + BALANCE.entity.hauntedFurnitureWarningMs;
+    const chargeEndsAt = warningEndsAt +
+      lane.length / BALANCE.entity.hauntedFurnitureChargeSpeed * 1000;
+
+    this.hauntedFurnitureAttack = {
+      id: "haunt-" + (++this.nextFurnitureId),
+      ...lane,
+      warningEndsAt,
+      chargeEndsAt,
+      expiresAt: chargeEndsAt + 450,
+      previousDistance: 0,
+      hitPlayerIds: []
+    };
+  }
+
+  private updateHauntedFurnitureAttack(time: number): void {
+    const attack = this.hauntedFurnitureAttack;
+    if (!attack) return;
+    if (time >= attack.expiresAt) {
+      this.hauntedFurnitureAttack = null;
+      return;
+    }
+    if (time < attack.warningEndsAt) return;
+
+    const currentDistance = Math.min(
+      attack.length,
+      Math.max(0, (time - attack.warningEndsAt) * BALANCE.entity.hauntedFurnitureChargeSpeed / 1000)
+    );
+    if (currentDistance <= attack.previousDistance) return;
+
+    const walls = this.getVisionWallBounds();
+    const tryHit = (
+      playerId: string,
+      x: number,
+      y: number,
+      lifeState: string,
+      applyDamage: () => boolean,
+      applyKnockback: () => void
+    ) => {
+      if (lifeState !== LIFE_STATES.ALIVE || attack.hitPlayerIds.includes(playerId)) return;
+      if (!isWithinHauntedFurnitureSweep(
+        { x, y }, attack, attack.previousDistance, currentDistance
+      )) return;
+      // Furniture cannot strike through a wall even if the lane itself crosses it.
+      if (isPointBlockedByWalls(attack.x, attack.y, x, y, walls)) return;
+      if (!applyDamage()) return;
+
+      attack.hitPlayerIds.push(playerId);
+      applyKnockback();
+    };
+
+    const knockback = (x: number, y: number, moveTo: (x: number, y: number) => void) => {
+      const targetX = x + attack.dx * BALANCE.entity.hauntedFurnitureKnockback;
+      const targetY = y + attack.dy * BALANCE.entity.hauntedFurnitureKnockback;
+      if (!isPointBlockedByWalls(x, y, targetX, targetY, walls)) moveTo(targetX, targetY);
+    };
+
+    tryHit(
+      this.localExplorerId(),
+      this.player.x,
+      this.player.y,
+      this.lifeState,
+      () => this.applyLocalDamage(BALANCE.entity.hauntedFurnitureDamage, "haunted furniture"),
+      () => knockback(this.player.x, this.player.y, (x, y) => this.player.setPosition(x, y))
+    );
+
+    for (const remote of this.remotePlayers.values()) {
+      tryHit(
+        remote.id,
+        remote.sprite.x,
+        remote.sprite.y,
+        remote.lifeState,
+        () => this.applyRemoteDamage(remote, BALANCE.entity.hauntedFurnitureDamage, "haunted furniture"),
+        () => knockback(remote.sprite.x, remote.sprite.y, (x, y) => remote.sprite.setPosition(x, y))
+      );
+    }
+
+    attack.previousDistance = currentDistance;
+  }
+
+  private updateHauntedFurnitureGraphic(time: number): void {
+    if (!this.hauntedFurnitureGraphic) return;
+    const graphics = this.hauntedFurnitureGraphic;
+    graphics.clear();
+    const attack = this.hauntedFurnitureAttack;
+    if (!attack || time >= attack.expiresAt) return;
+
+    const warning = time < attack.warningEndsAt;
+    const distance = warning
+      ? attack.length
+      : Math.min(
+          attack.length,
+          Math.max(0, (time - attack.warningEndsAt) * BALANCE.entity.hauntedFurnitureChargeSpeed / 1000)
+        );
+
+    if (attack.dx !== 0) {
+      const startX = attack.dx > 0 ? attack.x : attack.x - distance;
+      graphics.fillStyle(0xb24e4b, warning ? 0.13 : 0.12);
+      graphics.fillRect(startX, attack.y - attack.width / 2, distance, attack.width);
+      graphics.lineStyle(2, 0xd56c62, warning ? 0.8 : 0.5);
+      graphics.strokeRect(startX, attack.y - attack.width / 2, distance, attack.width);
+      if (!warning) {
+        const frontX = attack.x + attack.dx * distance;
+        graphics.fillStyle(0xe5a08a, 0.85);
+        graphics.fillRect(frontX - 7, attack.y - attack.width / 2 - 4, 14, attack.width + 8);
+      }
+    } else {
+      const startY = attack.dy > 0 ? attack.y : attack.y - distance;
+      graphics.fillStyle(0xb24e4b, warning ? 0.13 : 0.12);
+      graphics.fillRect(attack.x - attack.width / 2, startY, attack.width, distance);
+      graphics.lineStyle(2, 0xd56c62, warning ? 0.8 : 0.5);
+      graphics.strokeRect(attack.x - attack.width / 2, startY, attack.width, distance);
+      if (!warning) {
+        const frontY = attack.y + attack.dy * distance;
+        graphics.fillStyle(0xe5a08a, 0.85);
+        graphics.fillRect(attack.x - attack.width / 2 - 4, frontY - 7, attack.width + 8, 14);
+      }
+    }
+
+    const pulse = 0.68 + Math.sin(time / 90) * 0.24;
+    graphics.lineStyle(3, 0xe7b56e, warning ? pulse : 0.65);
+    graphics.strokeCircle(attack.x, attack.y, warning ? 16 + Math.sin(time / 120) * 3 : 10);
+    graphics.fillStyle(0x483a35, 0.95);
+    graphics.fillCircle(attack.x, attack.y, 7);
+  }
+
+  private updateEntityWispGraphic(time: number): void {
+    if (!this.wispGraphic) return;
+    this.wispGraphic.clear();
+    const wisp = this.entityWisp;
+    if (!wisp || wisp.expiresAt <= time) return;
+
+    const distance = Phaser.Math.Distance.Between(this.player.x, this.player.y, wisp.x, wisp.y);
+    const visible = !this.isPointBlockedByWall(wisp.x, wisp.y, this.getVisionWallBounds()) &&
+      (distance <= BALANCE.vision.explorer.ambientRadius || this.isInsideFlashlight(wisp.x, wisp.y));
+    if (!visible) return;
+
+    const pulse = 0.76 + Math.sin(time / 95) * 0.18;
+    this.wispGraphic.fillStyle(0x9b7de4, 0.2 * pulse);
+    this.wispGraphic.fillCircle(wisp.x, wisp.y, 22);
+    this.wispGraphic.fillStyle(0xb9a1f2, 0.95);
+    this.wispGraphic.fillCircle(wisp.x, wisp.y, 8);
+    this.wispGraphic.lineStyle(2, 0xe4d8ff, 0.72 * pulse);
+    this.wispGraphic.strokeCircle(wisp.x, wisp.y, 14 + Math.sin(time / 120) * 2);
+  }
+
   private broadcastNetworkSnapshot(time: number): void {
     if (!this.networkRoom || this.networkMode !== "host") return;
-    const players = [{
+    const players: Array<Record<string, unknown>> = [{
       id: this.networkRoom.localPlayer.id,
       name: this.networkRoom.localPlayer.displayName,
       x: this.player.x,
       y: this.player.y,
       health: this.health,
+      lifeState: this.lifeState,
+      downedMsRemaining: this.downedMsRemaining,
+      respawnMsRemaining: this.respawnMsRemaining,
+      protectionMsRemaining: this.protectionMsRemaining,
+      stunMsRemaining: this.stunMsRemaining,
+      bandages: this.bandages,
+      medkits: this.medkits,
       stamina: this.stamina,
       status: this.lastMode,
       carryingId: this.carried?.id
@@ -1091,9 +2013,45 @@ export class ExploreScene extends Phaser.Scene {
         x: remote.sprite.x,
         y: remote.sprite.y,
         health: remote.health,
+        lifeState: remote.lifeState,
+        downedMsRemaining: remote.downedMsRemaining,
+        respawnMsRemaining: remote.respawnMsRemaining,
+        protectionMsRemaining: remote.protectionMsRemaining,
+        stunMsRemaining: remote.stunMsRemaining,
+        bandages: remote.bandages,
+        medkits: remote.medkits,
         stamina: remote.stamina,
         status: remote.lastMode,
         carryingId: remote.carriedItemId
+      });
+    }
+
+    const visibleThreats: Array<Record<string, unknown>> = [];
+    if (this.entityWisp && this.entityWisp.expiresAt > time) {
+      visibleThreats.push({
+        id: this.entityWisp.id,
+        kind: "wisp",
+        x: this.entityWisp.x,
+        y: this.entityWisp.y,
+        state: "active",
+        expiresAt: this.entityWisp.expiresAt
+      });
+    }
+    const furnitureAttack = this.hauntedFurnitureAttack;
+    if (furnitureAttack && furnitureAttack.expiresAt > time) {
+      visibleThreats.push({
+        id: furnitureAttack.id,
+        kind: "haunted-furniture",
+        x: furnitureAttack.x,
+        y: furnitureAttack.y,
+        dx: furnitureAttack.dx,
+        dy: furnitureAttack.dy,
+        length: furnitureAttack.length,
+        width: furnitureAttack.width,
+        state: time < furnitureAttack.warningEndsAt ? "warning" : "charging",
+        warningEndsAt: furnitureAttack.warningEndsAt,
+        chargeEndsAt: furnitureAttack.chargeEndsAt,
+        expiresAt: furnitureAttack.expiresAt
       });
     }
 
@@ -1114,7 +2072,9 @@ export class ExploreScene extends Phaser.Scene {
       entityResources: {
         influence: this.entityInfluence,
         influenceCap: BALANCE.entity.influenceCap,
-        dread: this.entityDread
+        dread: this.entityDread,
+        wispCooldownMsRemaining: Math.max(0, this.nextWispReadyAt - time),
+        hauntedFurnitureCooldownMsRemaining: Math.max(0, this.nextFurnitureReadyAt - time)
       },
       loot: this.loot.map((item) => ({
         id: item.id,
@@ -1131,7 +2091,7 @@ export class ExploreScene extends Phaser.Scene {
       gameEnded: this.ended,
       explorersWon: this.won,
       discoveredRooms: [...this.exploredRooms],
-      visibleThreats: []
+      visibleThreats
     });
   }
 
@@ -1598,33 +2558,50 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private updateInteractionPrompt(): void {
-    if (this.networkMode === "client") {
-      let onlineLine = "ONLINE  ·  WASD move  ·  SHIFT sneak  ·  C sprint  ·  F flashlight  ·  M map";
-      if (this.isAtVan()) {
-        onlineLine = this.carried
-          ? "E  Return " + this.carried.name + " to the van   ·   G  Drop"
-          : "B  Buy the sealed-wing key ($" + BALANCE.round.gateKeyPrice + ")   ·   E  Pick up / van";
-      } else if (this.carried) {
-        onlineLine = "G  Drop " + this.carried.name + "   ·   Return to the van";
-      } else {
-        const nearby = this.nearestLoot();
-        if (nearby) onlineLine = "E  Pick up " + nearby.name + "   ·   G  Drop";
-      }
-      this.prompt.setText(onlineLine);
+    if (this.lifeState === LIFE_STATES.DOWNED) {
+      this.prompt.setText("DOWNED  ·  Crawl slowly  ·  Teammate: hold R with a medkit to revive");
       return;
     }
-    let line = "WASD move  ·  SHIFT sneak  ·  C sprint  ·  G drop  ·  F flashlight  ·  M map";
+    if (this.lifeState === LIFE_STATES.RESPAWNING) {
+      this.prompt.setText("BLEED OUT  ·  Returning to the van in " + Math.ceil(this.respawnMsRemaining / 1000) + "s");
+      return;
+    }
+
+    const shopPrompt = "B gate key $" + BALANCE.round.gateKeyPrice +
+      "  ·  1 bandage $" + BALANCE.shop.bandagePrice +
+      "  ·  2 medkit $" + BALANCE.shop.medkitPrice;
+
+    if (this.networkMode === "client") {
+      let line = "WASD move  ·  SHIFT sneak  ·  C sprint  ·  H bandage  ·  J medkit";
+      if (this.isAtVan()) {
+        line = shopPrompt + (this.carried
+          ? "  ·  E deposit  ·  G drop"
+          : "  ·  E van");
+      } else if (this.carried) {
+        line = "G drop " + this.carried.name + "  ·  Return to van  ·  H bandage";
+      } else {
+        const nearby = this.nearestLoot();
+        if (nearby) line = "E pick up " + nearby.name + "  ·  R revive  ·  H bandage";
+        else line = "R revive  ·  H bandage  ·  J medkit";
+      }
+      this.prompt.setText(line);
+      return;
+    }
+
+    let line = "WASD move  ·  SHIFT sneak  ·  C sprint  ·  G drop  ·  H bandage  ·  J medkit";
     if (this.isAtVan()) {
       line = this.carried
-        ? "E  Return " + this.carried.name + " to the van   ·   G  Drop"
-        : "B  Buy the sealed-wing key ($" + BALANCE.round.gateKeyPrice + ")   ·   E  Van info";
+        ? "E deposit " + this.carried.name + "  ·  G drop  ·  " + shopPrompt
+        : shopPrompt + "  ·  E van";
     } else if (this.carried) {
-      line = "G  Drop " + this.carried.name + "   ·   Return to the van";
+      line = "G drop " + this.carried.name + "  ·  Return to van  ·  H bandage";
     } else {
       const item = this.nearestLoot();
-      if (item) line = "E  Pick up " + item.name + (item.kind === "valuable" ? "  ($" + item.value + ")" : "  ·  RELIC");
+      if (item) line = "E pick up " + item.name + "  ·  R revive  ·  H bandage";
       else if (!this.gateUnlocked && this.distanceToNearestLockedGate() < 105) {
         line = "The gate is sealed. Buy a key at the van.";
+      } else {
+        line = "R revive  ·  H bandage  ·  J medkit";
       }
     }
     this.prompt.setText(line);
@@ -1683,7 +2660,7 @@ export class ExploreScene extends Phaser.Scene {
   private layoutHud(width: number, height: number): void {
     const compact = width < 600;
     const panelWidth = Math.min(width - 20, compact ? 220 : 284);
-    const panelHeight = 142;
+    const panelHeight = 160;
     const x = 10;
     const y = 10;
 
@@ -1693,11 +2670,11 @@ export class ExploreScene extends Phaser.Scene {
     this.hudPanel.lineStyle(1, 0x9b8668, 0.65);
     this.hudPanel.strokeRoundedRect(x, y, panelWidth, panelHeight, 8);
 
-    this.hud.setPosition(x + 12, y + 9);
+    this.hud.setPosition(x + 12, y + 8);
     this.hud.setFontSize(compact ? 11 : 13);
     this.hud.setWordWrapWidth(panelWidth - 24);
-    this.hudHealthText.setPosition(x + 12, y + 83);
-    this.hudStaminaText.setPosition(x + 12, y + 111);
+    this.hudHealthText.setPosition(x + 12, y + 91);
+    this.hudStaminaText.setPosition(x + 12, y + 127);
     this.drawHudBars(panelWidth, x, y);
   }
 
@@ -1708,19 +2685,19 @@ export class ExploreScene extends Phaser.Scene {
     this.hudBars.clear();
 
     this.hudBars.fillStyle(0x3a292b, 1);
-    this.hudBars.fillRoundedRect(barX, y + 85, barWidth, barHeight, 4);
+    this.hudBars.fillRoundedRect(barX, y + 93, barWidth, barHeight, 4);
     this.hudBars.fillStyle(0xb65e59, 1);
     this.hudBars.fillRoundedRect(
-      barX, y + 85,
-      Math.max(0, barWidth * Phaser.Math.Clamp(this.health / 100, 0, 1)),
+      barX, y + 93,
+      Math.max(0, barWidth * Phaser.Math.Clamp(this.health / BALANCE.explorer.maxHealth, 0, 1)),
       barHeight, 4
     );
 
     this.hudBars.fillStyle(0x38342b, 1);
-    this.hudBars.fillRoundedRect(barX, y + 113, barWidth, barHeight, 4);
+    this.hudBars.fillRoundedRect(barX, y + 129, barWidth, barHeight, 4);
     this.hudBars.fillStyle(0xd0a75c, 1);
     this.hudBars.fillRoundedRect(
-      barX, y + 113,
+      barX, y + 129,
       Math.max(0, barWidth * Phaser.Math.Clamp(this.stamina / 100, 0, 1)),
       barHeight, 4
     );
@@ -1736,12 +2713,21 @@ export class ExploreScene extends Phaser.Scene {
       "THE MANSION  ·  " + minutes + ":" + remainder +
       "\nMONEY  $" + this.money + "     RELICS  " + relics + "/" + BALANCE.round.relicsToSecure +
       "\nCARRYING  " + carriedName +
+      "\nMEDICAL  " + this.bandages + " BANDAGE  ·  " + this.medkits + " MEDKIT" +
       (this.networkRoom
-        ? "\nONLINE  " + this.networkRoom.roomCode + "   " + this.networkPlayerCount + "/4 EXPLORERS"
+        ? "\nONLINE  " + this.networkRoom.roomCode + "   " + this.networkPlayerCount + "/3 EXPLORERS"
         : "")
     );
-    this.hudHealthText.setText("HP  " + Math.round(this.health) + "/100");
-    this.hudStaminaText.setText("STAMINA  " + Math.round(this.stamina) + "%  ·  " + this.lastMode.toUpperCase());
+
+    const healthLabel = this.lifeState === LIFE_STATES.ALIVE
+      ? "HP  " + Math.round(this.health) + "/" + BALANCE.explorer.maxHealth
+      : this.lifeState === LIFE_STATES.DOWNED
+        ? "DOWNED  " + Math.ceil(this.downedMsRemaining / 1000) + "s"
+        : "RESPAWN  " + Math.ceil(this.respawnMsRemaining / 1000) + "s";
+    this.hudHealthText.setText(healthLabel);
+    this.hudStaminaText.setText(
+      "STAMINA  " + Math.round(this.stamina) + "%  ·  " + this.lastMode.toUpperCase()
+    );
     const panelWidth = Math.min(this.scale.width - 20, this.scale.width < 600 ? 220 : 284);
     this.drawHudBars(panelWidth, 10, 10);
   }

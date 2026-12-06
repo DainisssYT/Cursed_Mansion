@@ -20,7 +20,9 @@ The Entity has an overhead view of the layout, but not perfect vision of the Exp
 
 The current single-player Explorer training run uses a 12-room, 4×3 floor plan. Nine rooms form the front wing and three rooms make up the gated sealed wing. The run includes top-down movement, sneak/walk/sprint speeds, stamina, a pointer-aimed flashlight with wall-clipped visibility, fog, room discovery, collectible valuables, a van drop-off, a purchasable gate key, two relics and a round timer. The minimap follows the same data-driven room grid.
 
-The experimental multiplayer slice adds four-letter PeerJS rooms for up to three Explorers and one Entity. The host owns Explorer movement, wall collisions, item pickup/drop/ownership, van deposits and sales, gate-key purchases, team money, noise events, and round completion. All Explorers receive the shared loot and economy state. The Entity joins using the separate main-menu role option and gets an overhead scene with the room layout, temporary noise traces, an Influence resource, and a Dread counter—never live Explorer coordinates or hidden loot state. Its first ability, Echo Pulse, costs 30 Influence and briefly marks the loudest active noise trace. Influence regenerates at 2 per second; Dread increases by one every 30 seconds. The Explorer HUD shows HP and stamina in a screen-anchored panel; HP remains full until damage/downing is implemented. Revives, the Entity's full ability/upgrade tree, and creatures remain later milestones.
+The experimental multiplayer slice adds four-letter PeerJS rooms for up to three Explorers and one Entity. The host owns Explorer movement, wall collisions, item pickup/drop/ownership, van deposits and sales, gate-key purchases, team money, noise events, health, downing, revives, and round completion. At 0 HP, an Explorer becomes downed for 40 seconds and crawls slowly. A teammate consumes a medkit and channels for 4 seconds to revive them at 40 HP with 3 seconds of protection. Bleed-out starts a 20-second respawn delay and then returns the Explorer to the van at 50 HP. Bandages cost $30 and heal 30 HP over a 2.5-second channel; medkits cost $90 and heal 60 HP or can be used to revive. The van restores 5 HP per second to living Explorers.
+
+The Entity gets a separate overhead scene and never receives live Explorer coordinates, loot, or individual health. Influence starts at 30, regenerates at 2 per second, and is capped at 100. Dread increases by one every 5 seconds and gains additional amounts when Explorers are hit or downed. Echo Pulse costs 30 Influence and briefly marks the loudest active noise trace. The first creature is the Wisp: it unlocks at 80 Dread, costs 40 Influence to summon, has a 45-second cooldown, lasts 25 seconds, moves at 90 speed toward the nearest active noise, slides along walls, and deals 25 damage plus a 3-second stun on touch, with a per-Explorer contact cooldown. Haunted Furniture unlocks at 60 Dread, costs 30 Influence, and has a 25-second cooldown. It selects a room-centre table near a noise trace, warns with a lane for 1.2 seconds, then charges 240 pixels at 420 pixels per second for 30 damage and 56 pixels of knockback. Walls block both the lane hit and knockback. The Explorer HUD displays HP and stamina in a screen-anchored panel, plus medical inventory and downed/respawn time.
 
 ## Controls
 
@@ -32,6 +34,8 @@ The experimental multiplayer slice adds four-letter PeerJS rooms for up to three
 - E: pick up an object, or return the carried object at the van.
 - G: drop the carried object at the Explorer's current position.
 - Space / click Echo Pulse: Entity ability; costs 30 Influence and briefly marks the loudest active noise trace.
+- Q / click Summon Wisp: Entity ability; unlocks at 80 Dread and costs 40 Influence.
+- F / click Haunted Furniture: Entity ability; unlocks at 60 Dread and costs 30 Influence.
 - B: buy the sealed-wing key while standing at the van.
 - M: toggle the explored-room map.
 - R: restart after the round ends.
@@ -49,5 +53,5 @@ The experimental multiplayer slice adds four-letter PeerJS rooms for up to three
 - The Entity must not receive perfect Explorer positions. Its normal information is noise events and temporary spots only.
 - Keep the simulation separate from rendering and make role-filtered network snapshots explicit.
 - Put balance values, prices, speeds, and cooldowns in data files.
-- Keep the first playable scope small. The 12-room floor plan is now in place; add multiplayer, role-specific vision, downing/reviving, and Entity progression as separate tested milestones.
+- Keep the first playable scope small. The 12-room floor plan, host-authoritative Explorer co-op, role-filtered Entity view, health/downing/revive loop, noise-following Wisp, and first haunted-furniture attack are in place. Traps, additional creatures, and the full Dread/upgrade progression remain separate milestones.
 - Keep room dimensions, grid sizes, prices, speeds, and cooldowns data-driven. Regression tests should cover room indexing, wall occlusion, and readable text layout.
