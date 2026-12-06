@@ -61,7 +61,16 @@ export const BALANCE = {
     echoPulseDurationMs: 3000,
     dreadGainIntervalMs: 5000,
     dreadOnExplorerHit: 8,
-    dreadOnExplorerDowned: 25
+    dreadOnExplorerDowned: 25,
+    wispUnlockDread: 80,
+    wispInfluenceCost: 40,
+    wispSummonCooldownMs: 45_000,
+    wispDurationMs: 25_000,
+    wispSpeed: 90,
+    wispDamage: 25,
+    wispStunMs: 3_000,
+    wispTouchRadius: 28,
+    wispHitCooldownMs: 3_000
   },
   audio: {
     footstepVolume: 0.1,
