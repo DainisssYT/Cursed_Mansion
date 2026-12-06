@@ -241,6 +241,7 @@ test("network join and input messages are versioned and contain requests, not au
   assert.equal(join.role, ROLES.EXPLORER);
   assert.equal(join.displayName, "Player One");
   assert.equal(isValidJoinMessage(join), true);
+  assert.equal(isValidJoinMessage({ ...join, playerId: "forged" }), false);
   assert.equal(isValidJoinMessage(createJoinMessage("spectator", "Someone")), false);
 
   const input = createInputMessage(4, { up: true, sprint: true, drop: true });
@@ -250,7 +251,7 @@ test("network join and input messages are versioned and contain requests, not au
     sneak: false, sprint: true, interact: false, drop: true,
     flashlight: false, map: false, buy: false
   });
-  assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), true);
+  assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
   assert.equal(isValidInputMessage({
     ...input,
     keys: { ...input.keys, x: 500 }
