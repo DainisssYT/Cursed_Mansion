@@ -115,7 +115,8 @@ export class NetworkLobbyScene extends Phaser.Scene {
           onPlayerJoined: (player) => {
             this.pendingStart = true;
             if (this.statusText?.active) {
-              this.statusText.setText(player.displayName + " joined. Starting the expedition...");
+              const joinedRole = player.role === "entity" ? "The Entity" : player.displayName;
+              this.statusText.setText(joinedRole + " joined. Starting the expedition...");
             }
             this.startOnlineGame();
           },
