@@ -1,4 +1,4 @@
-const ACTION_KEYS = Object.freeze(["interact", "drop", "buy"]);
+const ACTION_KEYS = Object.freeze(["interact", "drop", "buy", "entityPulse"]);
 
 // Return only rising-edge action presses. Network input arrives every frame,
 // so holding a key must not repeat a pickup, drop, deposit, or purchase.
