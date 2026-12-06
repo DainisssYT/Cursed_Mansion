@@ -1,0 +1,394 @@
+import Phaser from "phaser";
+import { BALANCE, ROOMS } from "../../data/gameData";
+import type { PeerRoom } from "../../net/peerRoom.js";
+import { withReadableTextPadding } from "../ui/textStyle.js";
+
+interface EntitySceneData {
+  networkRoom?: PeerRoom;
+  networkMode?: "client";
+}
+
+interface EntitySignal {
+  id: string;
+  x: number;
+  y: number;
+  intensity?: number;
+  expiresAt: number;
+}
+
+export class EntityScene extends Phaser.Scene {
+  private networkRoom: PeerRoom | null = null;
+  private roomCode = "";
+  private keys!: Record<string, Phaser.Input.Keyboard.Key>;
+  private mapPanel!: Phaser.GameObjects.Graphics;
+  private signalGraphic!: Phaser.GameObjects.Graphics;
+  private resourcePanel!: Phaser.GameObjects.Graphics;
+  private influenceBar!: Phaser.GameObjects.Graphics;
+  private titleText!: Phaser.GameObjects.Text;
+  private roomText!: Phaser.GameObjects.Text;
+  private infoText!: Phaser.GameObjects.Text;
+  private influenceText!: Phaser.GameObjects.Text;
+  private dreadText!: Phaser.GameObjects.Text;
+  private timeText!: Phaser.GameObjects.Text;
+  private abilityText!: Phaser.GameObjects.Text;
+  private statusText!: Phaser.GameObjects.Text;
+  private roomLabels: Phaser.GameObjects.Text[] = [];
+  private noiseDots: EntitySignal[] = [];
+  private temporarySpots: EntitySignal[] = [];
+  private influence: number = BALANCE.entity.startingInfluence;
+  private influenceCap: number = BALANCE.entity.influenceCap;
+  private dread = 0;
+  private remainingMs = BALANCE.round.durationSeconds * 1000;
+  private snapshotSequence = 0;
+  private mapX = 0;
+  private mapY = 0;
+  private mapWidth = 0;
+  private mapHeight = 0;
+  private scaleX = 0;
+  private scaleY = 0;
+  private leaving = false;
+  private expeditionEnded = false;
+
+  private readonly worldWidth = BALANCE.world.columns * BALANCE.world.roomWidth;
+  private readonly worldHeight =
+    BALANCE.world.rows * BALANCE.world.roomHeight + BALANCE.world.outsideHeight;
+
+  constructor() {
+    super("EntityScene");
+  }
+
+  private addReadableText(
+    x: number,
+    y: number,
+    text: string,
+    style: Phaser.Types.GameObjects.Text.TextStyle
+  ): Phaser.GameObjects.Text {
+    return this.add.text(x, y, text, withReadableTextPadding(style));
+  }
+
+  create(data: EntitySceneData = {}): void {
+    this.networkRoom = data.networkRoom ?? null;
+    if (!this.networkRoom || this.networkRoom.isHost || this.networkRoom.localPlayer.role !== "entity") {
+      this.add.rectangle(this.scale.width / 2, this.scale.height / 2, this.scale.width, this.scale.height, 0x11131b);
+      this.addReadableText(this.scale.width / 2, this.scale.height / 2,
+        "ENTITY VIEW REQUIRES AN ENTITY ROOM CONNECTION", {
+          fontFamily: "Arial, sans-serif",
+          fontSize: "16px",
+          color: "#e5d7c3",
+          align: "center"
+        }).setOrigin(0.5);
+      this.time.delayedCall(1800, () => this.scene.start("MenuScene"));
+      return;
+    }
+
+    this.roomCode = this.networkRoom.roomCode;
+    this.add.rectangle(this.scale.width / 2, this.scale.height / 2, this.scale.width, this.scale.height, 0x101116);
+
+    this.mapPanel = this.add.graphics().setScrollFactor(0).setDepth(10);
+    this.signalGraphic = this.add.graphics().setScrollFactor(0).setDepth(20);
+    this.resourcePanel = this.add.graphics().setScrollFactor(0).setDepth(30);
+    this.influenceBar = this.add.graphics().setScrollFactor(0).setDepth(32);
+
+    this.titleText = this.addReadableText(22, 16, "THE ENTITY", {
+      fontFamily: "Georgia, serif",
+      fontSize: "24px",
+      color: "#e4d7c4",
+      letterSpacing: 3
+    }).setScrollFactor(0).setDepth(40);
+
+    this.roomText = this.addReadableText(0, 0, "", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "11px",
+      color: "#bcae9a",
+      letterSpacing: 2
+    }).setOrigin(1, 0).setScrollFactor(0).setDepth(40);
+
+    this.infoText = this.addReadableText(22, 50, "OVERHEAD MAP  ·  NOISE TRACES ONLY", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "11px",
+      color: "#ba7770",
+      letterSpacing: 2
+    }).setScrollFactor(0).setDepth(40);
+
+    this.timeText = this.addReadableText(0, 0, "20:00", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "14px",
+      color: "#e7d4b0",
+      letterSpacing: 2
+    }).setOrigin(1, 0).setScrollFactor(0).setDepth(40);
+
+    this.influenceText = this.addReadableText(0, 0, "", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "12px",
+      color: "#e3c18a"
+    }).setScrollFactor(0).setDepth(40);
+
+    this.dreadText = this.addReadableText(0, 0, "", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "12px",
+      color: "#c58d91"
+    }).setScrollFactor(0).setDepth(40);
+
+    this.abilityText = this.addReadableText(0, 0, "SPACE  ·  ECHO PULSE  ·  30 INFLUENCE", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "12px",
+      color: "#f0d7b1",
+      backgroundColor: "#4b3036",
+      padding: { x: 12, y: 8 },
+      letterSpacing: 1
+    }).setOrigin(1, 0).setScrollFactor(0).setDepth(41).setInteractive({ useHandCursor: true });
+
+    this.statusText = this.addReadableText(22, 0, "Listen for movement. A noise trace is not a live player position.", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "11px",
+      color: "#a99e91"
+    }).setScrollFactor(0).setDepth(40);
+
+    this.abilityText.on("pointerdown", () => this.requestEchoPulse());
+    this.keys = this.input.keyboard!.addKeys({
+      pulse: Phaser.Input.Keyboard.KeyCodes.SPACE,
+      leave: Phaser.Input.Keyboard.KeyCodes.ESC
+    }) as Record<string, Phaser.Input.Keyboard.Key>;
+
+    this.networkRoom.setCallbacks({
+      onSnapshot: (snapshot) => this.receiveSnapshot(snapshot),
+      onStatus: (status) => {
+        if (status === "connection-lost" || status === "disconnected") {
+          this.statusText?.setText("Connection to the mansion host was lost.");
+        }
+      },
+      onError: (error) => this.statusText?.setText("Network error: " + error.message)
+    });
+
+    this.layoutUi(this.scale.width, this.scale.height);
+    this.scale.on("resize", this.handleResize, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
+  }
+
+  update(time: number): void {
+    if (!this.networkRoom || this.leaving) return;
+
+    if (Phaser.Input.Keyboard.JustDown(this.keys.leave)) {
+      this.leaveRoom();
+      return;
+    }
+
+    // Only the Entity ability request is sent. The Entity never sends, receives,
+    // or renders a live Explorer coordinate or an unrestricted world snapshot.
+    this.networkRoom.sendInput({ entityPulse: this.keys.pulse.isDown });
+    if (this.expeditionEnded) {
+      this.statusText.setText("THE EXPEDITION HAS ENDED  ·  ESC TO LEAVE");
+    }
+    this.drawSignals(time);
+    this.updateResourcesUi();
+  }
+
+  private receiveSnapshot(snapshot: Record<string, unknown>): void {
+    if (!this.networkRoom || snapshot.type !== "snapshot") return;
+    const sequence = Number(snapshot.sequence);
+    if (!Number.isSafeInteger(sequence) || sequence <= this.snapshotSequence) return;
+    this.snapshotSequence = sequence;
+
+    const serverTime = Number.isFinite(snapshot.serverTime) ? Number(snapshot.serverTime) : 0;
+    this.remainingMs = Number.isFinite(snapshot.remainingMs)
+      ? Math.max(0, Number(snapshot.remainingMs))
+      : this.remainingMs;
+
+    const convertSignals = (records: unknown): EntitySignal[] => {
+      if (!Array.isArray(records)) return [];
+      return records.flatMap((record) => {
+        if (!record || typeof record !== "object") return [];
+        const signal = record as Record<string, unknown>;
+        if (typeof signal.id !== "string" || !Number.isFinite(signal.x) || !Number.isFinite(signal.y)) return [];
+        const remaining = Number(signal.expiresAt) - serverTime;
+        if (!Number.isFinite(remaining) || remaining <= 0) return [];
+        return [{
+          id: signal.id,
+          x: Number(signal.x),
+          y: Number(signal.y),
+          intensity: Number.isFinite(signal.intensity) ? Number(signal.intensity) : undefined,
+          expiresAt: this.time.now + remaining
+        }];
+      });
+    };
+
+    this.noiseDots = convertSignals(snapshot.noiseDots);
+    this.temporarySpots = convertSignals(snapshot.temporarySpots);
+
+    if (snapshot.entityResources && typeof snapshot.entityResources === "object") {
+      const resources = snapshot.entityResources as Record<string, unknown>;
+      if (Number.isFinite(resources.influence)) this.influence = Phaser.Math.Clamp(Number(resources.influence), 0, this.influenceCap);
+      if (Number.isFinite(resources.influenceCap)) this.influenceCap = Math.max(1, Number(resources.influenceCap));
+      if (Number.isFinite(resources.dread)) this.dread = Math.max(0, Number(resources.dread));
+    }
+
+    if (this.remainingMs <= 0 || snapshot.gameEnded === true) this.expeditionEnded = true;
+    this.updateResourcesUi();
+    this.drawSignals(this.time.now);
+  }
+
+  private layoutUi(width: number, height: number): void {
+    this.roomText.setPosition(width - 22, 20);
+    this.timeText.setPosition(width - 22, 48);
+
+    const top = 88;
+    const bottom = 128;
+    const availableWidth = Math.max(180, width - 48);
+    const availableHeight = Math.max(150, height - top - bottom);
+    const worldAspect = this.worldWidth / this.worldHeight;
+
+    let mapWidth = Math.min(availableWidth, 1120);
+    let mapHeight = mapWidth / worldAspect;
+    if (mapHeight > availableHeight) {
+      mapHeight = availableHeight;
+      mapWidth = mapHeight * worldAspect;
+    }
+
+    this.mapWidth = mapWidth;
+    this.mapHeight = mapHeight;
+    this.mapX = (width - mapWidth) / 2;
+    this.mapY = top + (availableHeight - mapHeight) / 2;
+    this.scaleX = mapWidth / this.worldWidth;
+    this.scaleY = mapHeight / this.worldHeight;
+
+    this.mapPanel.clear();
+    this.mapPanel.fillStyle(0x171a20, 1);
+    this.mapPanel.fillRoundedRect(this.mapX - 8, this.mapY - 8, mapWidth + 16, mapHeight + 16, 8);
+    this.mapPanel.lineStyle(2, 0x766957, 0.9);
+    this.mapPanel.strokeRoundedRect(this.mapX - 8, this.mapY - 8, mapWidth + 16, mapHeight + 16, 8);
+
+    const floorHeight = BALANCE.world.rows * BALANCE.world.roomHeight;
+    this.mapPanel.fillStyle(0x272a31, 1);
+    this.mapPanel.fillRect(this.mapX, this.mapY, mapWidth, floorHeight * this.scaleY);
+    this.mapPanel.fillStyle(0x302a2a, 1);
+    this.mapPanel.fillRect(this.mapX, this.mapY + floorHeight * this.scaleY, mapWidth, BALANCE.world.outsideHeight * this.scaleY);
+
+    for (const room of ROOMS) {
+      const x = this.mapX + room.column * BALANCE.world.roomWidth * this.scaleX;
+      const y = this.mapY + room.row * BALANCE.world.roomHeight * this.scaleY;
+      const roomWidth = BALANCE.world.roomWidth * this.scaleX;
+      const roomHeight = BALANCE.world.roomHeight * this.scaleY;
+      this.mapPanel.fillStyle(room.row === 2 ? 0x40393b : 0x383c43, 1);
+      this.mapPanel.fillRect(x + 4, y + 4, roomWidth - 8, roomHeight - 8);
+      this.mapPanel.lineStyle(1, 0x7d7468, 0.9);
+      this.mapPanel.strokeRect(x + 4, y + 4, roomWidth - 8, roomHeight - 8);
+    }
+
+    for (const label of this.roomLabels) label.destroy();
+    this.roomLabels = ROOMS.map((room) => {
+      const x = this.mapX + (room.column + 0.5) * BALANCE.world.roomWidth * this.scaleX;
+      const y = this.mapY + (room.row + 0.5) * BALANCE.world.roomHeight * this.scaleY;
+      return this.addReadableText(x, y, room.name.toUpperCase(), {
+        fontFamily: "Arial, sans-serif",
+        fontSize: Math.max(8, Math.min(13, mapWidth / 80)) + "px",
+        color: "#c6bdad",
+        align: "center",
+        wordWrap: { width: BALANCE.world.roomWidth * this.scaleX - 18 }
+      }).setOrigin(0.5).setScrollFactor(0).setDepth(12);
+    });
+
+    const vanX = this.mapX + (BALANCE.world.roomWidth * 1.5) * this.scaleX;
+    const vanY = this.mapY + (floorHeight + BALANCE.world.outsideHeight * 0.5) * this.scaleY;
+    this.mapPanel.fillStyle(0xa48660, 1);
+    this.mapPanel.fillRoundedRect(vanX - 12, vanY - 7, 24, 14, 3);
+
+    const panelWidth = Math.min(520, width - 44);
+    const panelX = 22;
+    const panelY = height - 90;
+    this.resourcePanel.clear();
+    this.resourcePanel.fillStyle(0x17151a, 0.96);
+    this.resourcePanel.fillRoundedRect(panelX, panelY, panelWidth, 68, 8);
+    this.resourcePanel.lineStyle(1, 0x826b63, 0.75);
+    this.resourcePanel.strokeRoundedRect(panelX, panelY, panelWidth, 68, 8);
+
+    this.influenceText.setPosition(panelX + 14, panelY + 9);
+    this.dreadText.setPosition(panelX + 14, panelY + 37);
+    this.abilityText.setPosition(width - 22, height - 82);
+    this.statusText.setPosition(22, height - 112);
+    this.infoText.setPosition(22, 50);
+    this.titleText.setPosition(22, 16);
+    this.drawResourceBar(panelX + 150, panelY + 16, Math.max(40, panelWidth - 330));
+  }
+
+  private drawResourceBar(x: number, y: number, width: number): void {
+    this.influenceBar.clear();
+    this.influenceBar.fillStyle(0x382e2c, 1);
+    this.influenceBar.fillRoundedRect(x, y, width, 9, 4);
+    this.influenceBar.fillStyle(0xc08d60, 1);
+    this.influenceBar.fillRoundedRect(
+      x, y, width * Phaser.Math.Clamp(this.influence / Math.max(1, this.influenceCap), 0, 1), 9, 4
+    );
+  }
+
+  private drawSignals(time: number): void {
+    if (!this.signalGraphic) return;
+    this.signalGraphic.clear();
+
+    for (const dot of this.noiseDots) {
+      const remaining = dot.expiresAt - time;
+      if (remaining <= 0) continue;
+      const x = this.mapX + dot.x * this.scaleX;
+      const y = this.mapY + dot.y * this.scaleY;
+      const pulse = 0.72 + Math.sin(time / 160 + dot.x * 0.01) * 0.18;
+      const radius = dot.intensity && dot.intensity >= 3 ? 7 : 5;
+      this.signalGraphic.fillStyle(0xd65750, pulse * Math.min(1, remaining / 250));
+      this.signalGraphic.fillCircle(x, y, radius + 3);
+      this.signalGraphic.fillStyle(0xf07867, 0.95);
+      this.signalGraphic.fillCircle(x, y, radius);
+    }
+
+    for (const spot of this.temporarySpots) {
+      const remaining = spot.expiresAt - time;
+      if (remaining <= 0) continue;
+      const x = this.mapX + spot.x * this.scaleX;
+      const y = this.mapY + spot.y * this.scaleY;
+      const pulse = 0.62 + Math.sin(time / 120) * 0.22;
+      this.signalGraphic.lineStyle(2, 0xe7bd7c, pulse);
+      this.signalGraphic.strokeCircle(x, y, 13 + Math.sin(time / 180) * 2);
+      this.signalGraphic.fillStyle(0xe7bd7c, 0.9);
+      this.signalGraphic.fillCircle(x, y, 3);
+    }
+  }
+
+  private updateResourcesUi(): void {
+    if (!this.influenceText?.active) return;
+    const seconds = Math.ceil(this.remainingMs / 1000);
+    const timeLabel = Math.floor(seconds / 60).toString().padStart(2, "0") + ":" +
+      (seconds % 60).toString().padStart(2, "0");
+    this.roomText.setText("ROOM  " + this.roomCode);
+    this.timeText.setText(timeLabel);
+    this.influenceText.setText("INFLUENCE  " + Math.floor(this.influence) + "/" + this.influenceCap);
+    this.dreadText.setText("DREAD  " + Math.floor(this.dread));
+    this.drawResourceBar(
+      22 + 150,
+      this.scale.height - 90 + 16,
+      Math.max(40, Math.min(520, this.scale.width - 44) - 330)
+    );
+  }
+
+  private requestEchoPulse(): void {
+    if (!this.networkRoom || this.leaving || this.expeditionEnded) return;
+    if (this.influence < BALANCE.entity.echoPulseCost) {
+      this.statusText.setText("Not enough Influence. Wait for it to recover.");
+      return;
+    }
+    this.networkRoom.sendInput({ entityPulse: true });
+    this.statusText.setText("Echo Pulse requested. Watching for a recent noise trace...");
+  }
+
+  private leaveRoom(): void {
+    if (this.leaving) return;
+    this.leaving = true;
+    this.networkRoom?.close();
+    this.scene.start("MenuScene");
+  }
+
+  private handleResize(size: Phaser.Structs.Size): void {
+    this.layoutUi(size.width, size.height);
+  }
+
+  private handleShutdown(): void {
+    this.scale.off("resize", this.handleResize, this);
+    if (!this.leaving) this.networkRoom?.close();
+  }
+}

@@ -3,11 +3,11 @@ import { PeerRoom } from "../../net/peerRoom.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
 
 interface LobbySceneData {
-  mode?: "host" | "join";
+  mode?: "host" | "join" | "join-entity";
 }
 
 export class NetworkLobbyScene extends Phaser.Scene {
-  private mode: "host" | "join" = "host";
+  private mode: "host" | "join" | "join-entity" = "host";
   private roomCode = "";
   private codeText!: Phaser.GameObjects.Text;
   private statusText!: Phaser.GameObjects.Text;
@@ -31,7 +31,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
   }
 
   create(data: LobbySceneData = {}): void {
-    this.mode = data.mode === "join" ? "join" : "host";
+    this.mode = data.mode === "join" || data.mode === "join-entity" ? data.mode : "host";
     this.lobbyClosed = false;
     const centerX = this.scale.width / 2;
     const centerY = this.scale.height / 2;
@@ -79,7 +79,11 @@ export class NetworkLobbyScene extends Phaser.Scene {
     } else {
       this.roomCode = "";
       this.updateJoinCodeDisplay();
-      this.statusText.setText("Type the four-letter room code, then press ENTER.");
+      this.statusText.setText(
+        this.mode === "join-entity"
+          ? "Join as the Entity. Type the four-letter room code, then press ENTER."
+          : "Join as an Explorer. Type the four-letter room code, then press ENTER."
+      );
       this.input.keyboard?.on("keydown", this.handleJoinKeydown, this);
     }
   }
@@ -111,7 +115,8 @@ export class NetworkLobbyScene extends Phaser.Scene {
           onPlayerJoined: (player) => {
             this.pendingStart = true;
             if (this.statusText?.active) {
-              this.statusText.setText(player.displayName + " joined. Starting the expedition...");
+              const joinedRole = player.role === "entity" ? "The Entity" : player.displayName;
+              this.statusText.setText(joinedRole + " joined. Starting the expedition...");
             }
             this.startOnlineGame();
           },
@@ -168,8 +173,8 @@ export class NetworkLobbyScene extends Phaser.Scene {
     try {
       const room = await PeerRoom.join({
         roomCode: this.roomCode,
-        role: "explorer",
-        displayName: "Guest Explorer",
+        role: this.mode === "join-entity" ? "entity" : "explorer",
+        displayName: this.mode === "join-entity" ? "The Entity" : "Guest Explorer",
         callbacks: {
           onError: (error) => {
             if (this.statusText?.active) this.statusText.setText("Connection error: " + error.message);
@@ -191,7 +196,8 @@ export class NetworkLobbyScene extends Phaser.Scene {
   private startOnlineGame(): void {
     if (this.launching || !this.networkRoom) return;
     this.launching = true;
-    this.scene.start("ExploreScene", {
+    const sceneName = this.mode === "join-entity" ? "EntityScene" : "ExploreScene";
+    this.scene.start(sceneName, {
       networkRoom: this.networkRoom,
       networkMode: this.mode === "host" ? "host" : "client"
     });

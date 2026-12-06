@@ -5,4 +5,5 @@ export function getPressedNetworkActions(
   interact: boolean;
   drop: boolean;
   buy: boolean;
+  entityPulse: boolean;
 };

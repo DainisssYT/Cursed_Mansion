@@ -20,7 +20,7 @@ The Entity has an overhead view of the layout, but not perfect vision of the Exp
 
 The current single-player Explorer training run uses a 12-room, 4×3 floor plan. Nine rooms form the front wing and three rooms make up the gated sealed wing. The run includes top-down movement, sneak/walk/sprint speeds, stamina, a pointer-aimed flashlight with wall-clipped visibility, fog, room discovery, collectible valuables, a van drop-off, a purchasable gate key, two relics and a round timer. The minimap follows the same data-driven room grid.
 
-The experimental multiplayer slice adds four-letter PeerJS rooms for up to three Explorers. The host owns movement, wall collisions, item pickup/drop/ownership, van deposits and sales, gate-key purchases, team money, and round completion. All Explorers receive the shared loot and economy state. The HUD now shows HP and stamina bars in a screen-anchored panel; HP remains full until the planned damage/downing systems are added. The playable Entity role, revives, Entity Dread/Influence, and creatures remain subsequent milestones.
+The experimental multiplayer slice adds four-letter PeerJS rooms for up to three Explorers and one Entity. The host owns Explorer movement, wall collisions, item pickup/drop/ownership, van deposits and sales, gate-key purchases, team money, noise events, and round completion. All Explorers receive the shared loot and economy state. The Entity joins using the separate main-menu role option and gets an overhead scene with the room layout, temporary noise traces, an Influence resource, and a Dread counter—never live Explorer coordinates or hidden loot state. Its first ability, Echo Pulse, costs 30 Influence and briefly marks the loudest active noise trace. Influence regenerates at 2 per second; Dread increases by one every 30 seconds. The Explorer HUD shows HP and stamina in a screen-anchored panel; HP remains full until damage/downing is implemented. Revives, the Entity's full ability/upgrade tree, and creatures remain later milestones.
 
 ## Controls
 
@@ -31,6 +31,7 @@ The experimental multiplayer slice adds four-letter PeerJS rooms for up to three
 - F: toggle flashlight.
 - E: pick up an object, or return the carried object at the van.
 - G: drop the carried object at the Explorer's current position.
+- Space / click Echo Pulse: Entity ability; costs 30 Influence and briefly marks the loudest active noise trace.
 - B: buy the sealed-wing key while standing at the van.
 - M: toggle the explored-room map.
 - R: restart after the round ends.

@@ -15,6 +15,7 @@ import { PeerRoom } from "../src/net/peerRoom.js";
 import { canSprint, updateStamina } from "../src/game/stamina.js";
 import { restartSceneIfEnded } from "../src/game/runLifecycle.js";
 import { getPressedNetworkActions } from "../src/game/networkActions.js";
+import { getEchoPulseTarget } from "../src/game/entitySignals.js";
 import { claimLoot, dropLoot, secureLoot } from "../src/game/teamLoot.js";
 import { getDropPosition } from "../src/game/lootDrop.js";
 import {
@@ -328,7 +329,7 @@ test("network join and input messages are versioned and contain requests, not au
   assert.deepEqual(input.keys, {
     up: true, down: false, left: false, right: false,
     sneak: false, sprint: true, interact: false, drop: true,
-    flashlight: false, map: false, buy: false
+    flashlight: false, map: false, buy: false, entityPulse: false
   });
   assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
   assert.equal(isValidInputMessage({
@@ -521,11 +522,14 @@ test("the menu registers online create/join actions and the lobby is a Phaser sc
   ]);
 
   assert.ok(menu.includes('"CREATE ONLINE ROOM"'));
-  assert.ok(menu.includes('"JOIN ONLINE ROOM"'));
+  assert.ok(menu.includes('"JOIN AS EXPLORER"'));
+  assert.ok(menu.includes('"JOIN AS ENTITY"'));
   assert.ok(menu.includes('this.startNetworkLobby("host")'));
   assert.ok(menu.includes('this.startNetworkLobby("join")'));
+  assert.ok(menu.includes('this.startNetworkLobby("join-entity")'));
   assert.ok(main.includes("import { NetworkLobbyScene }"));
-  assert.ok(main.includes("scene: [MenuScene, NetworkLobbyScene, ExploreScene]"));
+  assert.ok(main.includes("import { EntityScene }"));
+  assert.ok(main.includes("scene: [MenuScene, NetworkLobbyScene, ExploreScene, EntityScene]"));
   assert.ok(lobby.includes('super("NetworkLobbyScene")'));
   assert.ok(lobby.includes("PeerRoom.createHost"));
   assert.ok(lobby.includes("PeerRoom.join"));
@@ -569,11 +573,11 @@ test("network action keys are transmitted and rising edges only trigger each act
   assert.ok(protocol.includes('"buy"'));
 
   const first = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {});
-  assert.deepEqual(first, { interact: true, drop: true, buy: false });
+  assert.deepEqual(first, { interact: true, drop: true, buy: false, entityPulse: false });
   const held = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {
     interact: true, drop: true, buy: false
   });
-  assert.deepEqual(held, { interact: false, drop: false, buy: false });
+  assert.deepEqual(held, { interact: false, drop: false, buy: false, entityPulse: false });
 });
 
 test("shared loot cannot be claimed, dropped, or secured by a different Explorer", () => {
@@ -645,7 +649,7 @@ test("Explorer snapshots share item ownership and economy without exposing them 
   assert.equal("teamMoney" in entity, false);
   assert.equal("gateUnlocked" in entity, false);
   assert.equal("securedRelics" in entity, false);
-  assert.equal("gameEnded" in entity, false);
+  assert.equal(entity.gameEnded, false);
 });
 
 test("host processes guest pickup, drop, deposit, and purchases from simulated positions", async () => {
@@ -680,4 +684,192 @@ test("Explorer HUD stays screen-anchored and shows HP and stamina bars", async (
   assert.ok(source.includes("private layoutHud(width: number, height: number): void"));
   assert.ok(source.includes("this.layoutHud(size.width, size.height)"));
   assert.ok(source.includes("this.drawHudBars(panelWidth, 10, 10)"));
+});
+
+
+test("Entity Echo Pulse selects the strongest active noise trace, then the newest", () => {
+  const traces = [
+    { x: 10, y: 20, intensity: 1, createdAt: 90, expiresAt: 200 },
+    { x: 30, y: 40, intensity: 3, createdAt: 80, expiresAt: 200 },
+    { x: 50, y: 60, intensity: 3, createdAt: 95, expiresAt: 200 },
+    { x: 70, y: 80, intensity: 5, createdAt: 70, expiresAt: 99 }
+  ];
+
+  assert.deepEqual(getEchoPulseTarget(traces, 100), {
+    x: 50, y: 60, intensity: 3, createdAt: 95, expiresAt: 200
+  });
+  assert.equal(getEchoPulseTarget(traces, 250), null);
+  assert.equal(getEchoPulseTarget(null, 100), null);
+});
+
+test("Entity Echo Pulse is a sequenced network input and not a client-supplied target", async () => {
+  const protocol = await readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8");
+  assert.ok(protocol.includes('"entityPulse"'));
+  const pulse = createInputMessage(9, { entityPulse: true });
+  assert.equal(pulse.keys.entityPulse, true);
+  assert.equal(isValidInputMessage(pulse), true);
+  assert.equal(isValidInputMessage({ ...pulse, x: 500, y: 300 }), false);
+  assert.deepEqual(getPressedNetworkActions(pulse.keys, {}).entityPulse, true);
+  assert.deepEqual(getPressedNetworkActions(pulse.keys, pulse.keys).entityPulse, false);
+});
+
+test("Entity snapshots contain noise, temporary marks and resources but no Explorer state", () => {
+  const snapshot = createRoleFilteredSnapshot({
+    sequence: 14,
+    serverTime: 5000,
+    remainingMs: 200_000,
+    rooms: ROOMS,
+    players: [{ id: "explorer-1", x: 120, y: 200, health: 100 }],
+    loot: [{ id: "relic", x: 800, y: 700, state: "carried" }],
+    teamMoney: 500,
+    gateUnlocked: true,
+    gameEnded: false,
+    noiseDots: [{ id: "noise", x: 180, y: 230, intensity: 3, expiresAt: 5800 }],
+    temporarySpots: [{ id: "echo-1", x: 180, y: 230, expiresAt: 8000 }],
+    entityResources: { influence: 72, influenceCap: 100, dread: 4 },
+    gameEnded: true
+  }, ROLES.ENTITY);
+
+  assert.equal(snapshot.rooms.length, ROOMS.length);
+  assert.deepEqual(snapshot.noiseDots, [
+    { id: "noise", x: 180, y: 230, intensity: 3, expiresAt: 5800 }
+  ]);
+  assert.deepEqual(snapshot.temporarySpots, [
+    { id: "echo-1", x: 180, y: 230, expiresAt: 8000 }
+  ]);
+  assert.deepEqual(snapshot.entityResources, { influence: 72, influenceCap: 100, dread: 4 });
+  assert.equal(snapshot.gameEnded, true);
+  for (const hidden of ["players", "loot", "teamMoney", "gateUnlocked", "discoveredRooms"]) {
+    assert.equal(hidden in snapshot, false, hidden + " must never be sent to Entity");
+  }
+});
+
+test("Entity can be joined from the menu and routes into a separate overhead scene", async () => {
+  const [menu, lobby, main, entity] = await Promise.all([
+    readFile(new URL("../src/client/scenes/MenuScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/NetworkLobbyScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/main.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8")
+  ]);
+
+  assert.ok(menu.includes('"JOIN AS ENTITY"'));
+  assert.ok(menu.includes('this.startNetworkLobby("join-entity")'));
+  assert.ok(lobby.includes('role: this.mode === "join-entity" ? "entity" : "explorer"'));
+  assert.ok(lobby.includes('player.role === "entity" ? "The Entity" : player.displayName'));
+  assert.ok(lobby.includes('this.mode === "join-entity" ? "EntityScene" : "ExploreScene"'));
+  assert.ok(main.includes("import { EntityScene }"));
+  assert.ok(main.includes("ExploreScene, EntityScene"));
+  assert.ok(entity.includes('super("EntityScene")'));
+});
+
+test("Entity view renders the mansion map and noise traces without reading any player coordinates", async () => {
+  const source = await readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("ROOMS.map"));
+  assert.ok(source.includes("noiseDots"));
+  assert.ok(source.includes("temporarySpots"));
+  assert.ok(source.includes("private drawSignals(time: number): void"));
+  assert.ok(source.includes("OVERHEAD MAP  ·  NOISE TRACES ONLY"));
+  assert.ok(source.includes("private influence: number = BALANCE.entity.startingInfluence"));
+  assert.ok(!source.includes("snapshot.players"));
+  assert.ok(!source.includes("snapshot.loot"));
+  assert.ok(!source.includes("player.x"));
+});
+
+test("host treats Entity as a separate role, not an Explorer movement sprite", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes('input.role === "entity"'));
+  assert.ok(source.includes("if (pressed.entityPulse) this.activateEntityPulse()"));
+  assert.ok(source.includes('const explorers = roster.filter((player) => player.role === "explorer")'));
+  assert.ok(source.includes("entityResources:"));
+  assert.ok(source.includes("temporarySpots: this.entityTemporarySpots.map"));
+  assert.ok(source.includes("getEchoPulseTarget(this.noiseEvents, now)"));
+});
+
+test("Entity resource regeneration and Echo Pulse costs come from balance data", async () => {
+  const [balance, scene] = await Promise.all([
+    readFile(new URL("../src/data/gameData.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8")
+  ]);
+  assert.ok(balance.includes("influenceRegenPerSecond: 2"));
+  assert.ok(balance.includes("echoPulseCost: 30"));
+  assert.ok(balance.includes("echoPulseDurationMs: 3000"));
+  assert.ok(balance.includes("dreadGainIntervalMs: 30000"));
+  assert.ok(scene.includes("this.entityInfluence + BALANCE.entity.influenceRegenPerSecond * delta / 1000"));
+  assert.ok(scene.includes("this.entityInfluence -= BALANCE.entity.echoPulseCost"));
+});
+
+
+test("a multiplayer room supports three Explorers and one separate Entity seat", async () => {
+  FakePeer.peers.clear();
+  const host = await PeerRoom.createHost({
+    role: ROLES.EXPLORER,
+    displayName: "Host Explorer",
+    peerFactory: (id) => new FakePeer(id),
+    codeFactory: () => "MANS"
+  });
+  const explorerTwo = await PeerRoom.join({
+    roomCode: host.roomCode,
+    role: ROLES.EXPLORER,
+    displayName: "Explorer Two",
+    peerFactory: (id) => new FakePeer(id)
+  });
+  const explorerThree = await PeerRoom.join({
+    roomCode: host.roomCode,
+    role: ROLES.EXPLORER,
+    displayName: "Explorer Three",
+    peerFactory: (id) => new FakePeer(id)
+  });
+  const entity = await PeerRoom.join({
+    roomCode: host.roomCode,
+    role: ROLES.ENTITY,
+    displayName: "The Entity",
+    peerFactory: (id) => new FakePeer(id)
+  });
+
+  assert.equal(host.getPlayers().length, 4);
+  assert.equal(host.getPlayers().filter((player) => player.role === ROLES.EXPLORER).length, 3);
+  assert.equal(host.getPlayers().filter((player) => player.role === ROLES.ENTITY).length, 1);
+  assert.equal(entity.localPlayer.role, ROLES.ENTITY);
+
+  await assert.rejects(
+    PeerRoom.join({
+      roomCode: host.roomCode,
+      role: ROLES.EXPLORER,
+      displayName: "Explorer Four",
+      peerFactory: (id) => new FakePeer(id)
+    }),
+    /already has three Explorers/
+  );
+
+  entity.close();
+  explorerThree.close();
+  explorerTwo.close();
+  host.close();
+});
+
+test("Entity ability input reaches the host with Entity role and is not movement", async () => {
+  FakePeer.peers.clear();
+  const inputs = [];
+  const host = await PeerRoom.createHost({
+    role: ROLES.EXPLORER,
+    displayName: "Host Explorer",
+    peerFactory: (id) => new FakePeer(id),
+    codeFactory: () => "PULS",
+    callbacks: { onInput: (input) => inputs.push(input) }
+  });
+  const entity = await PeerRoom.join({
+    roomCode: host.roomCode,
+    role: ROLES.ENTITY,
+    displayName: "The Entity",
+    peerFactory: (id) => new FakePeer(id)
+  });
+
+  entity.sendInput({ entityPulse: true, up: true, right: true });
+  assert.equal(inputs.length, 1);
+  assert.equal(inputs[0].role, ROLES.ENTITY);
+  assert.equal(inputs[0].keys.entityPulse, true);
+  assert.equal(inputs[0].keys.up, true);
+
+  entity.close();
+  host.close();
 });

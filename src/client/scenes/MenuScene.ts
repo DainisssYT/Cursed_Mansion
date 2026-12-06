@@ -86,11 +86,12 @@ export class MenuScene extends Phaser.Scene {
       letterSpacing: 3
     }).setOrigin(0.5);
 
-    this.addMenuButton(centerX, height * 0.65, 250, 48, "SOLO TRAINING RUN", () => this.startRun(), 0x8c704d);
-    this.addMenuButton(centerX, height * 0.76, 230, 42, "CREATE ONLINE ROOM", () => this.startNetworkLobby("host"), 0x6f5842);
-    this.addMenuButton(centerX, height * 0.86, 230, 42, "JOIN ONLINE ROOM", () => this.startNetworkLobby("join"), 0x514b55);
+    this.addMenuButton(centerX, height * 0.62, 250, 42, "SOLO TRAINING RUN", () => this.startRun(), 0x8c704d);
+    this.addMenuButton(centerX, height * 0.72, 230, 38, "CREATE ONLINE ROOM", () => this.startNetworkLobby("host"), 0x6f5842);
+    this.addMenuButton(centerX, height * 0.82, 230, 38, "JOIN AS EXPLORER", () => this.startNetworkLobby("join"), 0x514b55);
+    this.addMenuButton(centerX, height * 0.91, 230, 38, "JOIN AS ENTITY", () => this.startNetworkLobby("join-entity"), 0x59444f);
 
-    this.addReadableText(centerX, height * 0.95, "12 ROOMS  •  ONLINE CO-OP IN EARLY DEVELOPMENT", {
+    this.addReadableText(centerX, height * 0.98, "12 ROOMS  •  ENTITY MODE IN EARLY DEVELOPMENT", {
       fontFamily: "Arial, sans-serif",
       fontSize: width < 700 ? "8px" : "9px",
       color: "#82796f",
@@ -102,7 +103,7 @@ export class MenuScene extends Phaser.Scene {
     this.scale.on("resize", () => this.scene.restart());
   }
 
-  private startNetworkLobby(mode: "host" | "join"): void {
+  private startNetworkLobby(mode: "host" | "join" | "join-entity"): void {
     this.scene.start("NetworkLobbyScene", { mode });
   }
 

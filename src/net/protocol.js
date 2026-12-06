@@ -9,7 +9,7 @@ export const ROLES = Object.freeze({
 const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const INPUT_KEYS = Object.freeze([
   "up", "down", "left", "right", "sneak", "sprint", "interact", "drop",
-  "flashlight", "map", "buy"
+  "flashlight", "map", "buy", "entityPulse"
 ]);
 
 export function normalizeRoomCode(value) {
@@ -152,6 +152,7 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
   } else {
     snapshot.temporarySpots = pickList(state.temporarySpots, ["id", "x", "y", "expiresAt"]);
     snapshot.entityResources = pick(state.entityResources, ["influence", "influenceCap", "dread"]);
+    snapshot.gameEnded = state.gameEnded === true;
   }
 
   return snapshot;

@@ -10,6 +10,7 @@ import { canSprint, updateStamina } from "../../game/stamina.js";
 import { restartSceneIfEnded } from "../../game/runLifecycle.js";
 import { getDropPosition } from "../../game/lootDrop.js";
 import { getPressedNetworkActions } from "../../game/networkActions.js";
+import { getEchoPulseTarget } from "../../game/entitySignals.js";
 import { claimLoot, dropLoot, secureLoot } from "../../game/teamLoot.js";
 import type { PeerRoom } from "../../net/peerRoom.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
@@ -40,6 +41,13 @@ interface NoiseEvent {
   y: number;
   intensity: number;
   createdAt: number;
+  expiresAt: number;
+}
+
+interface TemporarySpot {
+  id: string;
+  x: number;
+  y: number;
   expiresAt: number;
 }
 
@@ -112,6 +120,12 @@ export class ExploreScene extends Phaser.Scene {
   private networkSnapshotSequence = 0;
   private nextNetworkSnapshotAt = 0;
   private networkPlayerCount = 1;
+  private entityInputKeys: Record<string, boolean> = {};
+  private entityInfluence: number = BALANCE.entity.startingInfluence;
+  private entityDread = 0;
+  private nextEntityDreadAt = BALANCE.entity.dreadGainIntervalMs;
+  private nextEntitySpotId = 0;
+  private entityTemporarySpots: TemporarySpot[] = [];
 
   private readonly worldWidth = BALANCE.world.columns * BALANCE.world.roomWidth;
   private readonly worldHeight = BALANCE.world.rows * BALANCE.world.roomHeight + BALANCE.world.outsideHeight;
@@ -191,6 +205,12 @@ export class ExploreScene extends Phaser.Scene {
     this.networkSnapshotSequence = 0;
     this.nextNetworkSnapshotAt = 0;
     this.networkPlayerCount = 1;
+    this.entityInputKeys = {};
+    this.entityInfluence = BALANCE.entity.startingInfluence;
+    this.entityDread = 0;
+    this.nextEntityDreadAt = BALANCE.entity.dreadGainIntervalMs;
+    this.nextEntitySpotId = 0;
+    this.entityTemporarySpots = [];
   }
 
   create(data: ExploreSceneData = {}): void {
@@ -329,6 +349,8 @@ export class ExploreScene extends Phaser.Scene {
     this.updateMovement(time, delta);
     if (this.networkMode === "host") {
       this.updateHostRemotePlayers(time, delta);
+      this.updateEntityResources(time, delta);
+      this.entityTemporarySpots = this.entityTemporarySpots.filter((spot) => spot.expiresAt > time);
       if (time >= this.nextNetworkSnapshotAt) {
         this.nextNetworkSnapshotAt = time + 1000 / 15;
         this.broadcastNetworkSnapshot(time);
@@ -669,6 +691,13 @@ export class ExploreScene extends Phaser.Scene {
     this.networkRoom.setCallbacks({
       onInput: (input) => {
         if (this.networkMode !== "host") return;
+        if (input.role === "entity") {
+          const pressed = getPressedNetworkActions(input.keys, this.entityInputKeys);
+          this.entityInputKeys = input.keys;
+          if (pressed.entityPulse) this.activateEntityPulse();
+          return;
+        }
+        if (input.role !== "explorer") return;
         this.remotePlayerInputs.set(input.playerId, {
           keys: input.keys,
           updatedAt: this.time.now
@@ -685,9 +714,11 @@ export class ExploreScene extends Phaser.Scene {
   private syncHostNetworkPlayers(): void {
     if (!this.networkRoom || this.networkMode !== "host") return;
     const roster = this.networkRoom.getPlayers();
-    const rosterIds = new Set(roster.map((player) => player.id));
+    const explorers = roster.filter((player) => player.role === "explorer");
+    if (!roster.some((player) => player.role === "entity")) this.entityInputKeys = {};
+    const rosterIds = new Set(explorers.map((player) => player.id));
 
-    roster.forEach((player) => {
+    explorers.forEach((player) => {
       if (player.id === this.networkRoom!.localPlayer.id) return;
       if (!this.remotePlayers.has(player.id)) {
         const index = this.remotePlayers.size;
@@ -708,7 +739,7 @@ export class ExploreScene extends Phaser.Scene {
       this.remotePlayers.delete(playerId);
       this.remotePlayerInputs.delete(playerId);
     }
-    this.networkPlayerCount = roster.length;
+    this.networkPlayerCount = explorers.length;
   }
 
   private createNetworkRemotePlayer(
@@ -1012,6 +1043,34 @@ export class ExploreScene extends Phaser.Scene {
     }
   }
 
+  private updateEntityResources(time: number, delta: number): void {
+    this.entityInfluence = Math.min(
+      BALANCE.entity.influenceCap,
+      this.entityInfluence + BALANCE.entity.influenceRegenPerSecond * delta / 1000
+    );
+    while (time >= this.nextEntityDreadAt) {
+      this.entityDread += 1;
+      this.nextEntityDreadAt += BALANCE.entity.dreadGainIntervalMs;
+    }
+  }
+
+  private activateEntityPulse(): void {
+    if (this.networkMode !== "host" || !this.networkRoom) return;
+    if (this.entityInfluence < BALANCE.entity.echoPulseCost) return;
+
+    const now = this.time.now;
+    const recentNoise = getEchoPulseTarget(this.noiseEvents, now);
+    if (!recentNoise) return;
+
+    this.entityInfluence -= BALANCE.entity.echoPulseCost;
+    this.entityTemporarySpots.push({
+      id: "echo-" + (++this.nextEntitySpotId),
+      x: recentNoise.x,
+      y: recentNoise.y,
+      expiresAt: now + BALANCE.entity.echoPulseDurationMs
+    });
+  }
+
   private broadcastNetworkSnapshot(time: number): void {
     if (!this.networkRoom || this.networkMode !== "host") return;
     const players = [{
@@ -1051,6 +1110,12 @@ export class ExploreScene extends Phaser.Scene {
         intensity: event.intensity,
         expiresAt: event.expiresAt
       })),
+      temporarySpots: this.entityTemporarySpots.map((spot) => ({ ...spot })),
+      entityResources: {
+        influence: this.entityInfluence,
+        influenceCap: BALANCE.entity.influenceCap,
+        dread: this.entityDread
+      },
       loot: this.loot.map((item) => ({
         id: item.id,
         x: item.x,

@@ -26,13 +26,17 @@ The networking layer is split into two parts: `src/net/protocol.js` contains eng
 
 Clients send input requests only (movement/action keys and a sequence number). The host must associate each connection with a host-assigned player ID, validate every message, simulate movement and actions, and never trust client-supplied position, health, inventory, money, or progression values.
 
-`createRoleFilteredSnapshot` constructs snapshots separately for each viewer role. Explorer snapshots can contain teammate positions and Explorer information. Entity snapshots contain the mansion outline, noise dots, temporary spotted positions, and Entity resources; they intentionally have no `players`, `loot`, or discovered-room fields. Keep this allowlist approach when adding fields.
+`createRoleFilteredSnapshot` constructs snapshots separately for each viewer role. Explorer snapshots can contain teammate positions and Explorer information. Entity snapshots contain the mansion outline, noise dots, temporary spotted positions, Entity resources, and a generic match-ended flag; they intentionally have no `players`, `loot`, economy, gate, discovered-room, or win/loss-detail fields. Keep this allowlist approach when adding fields.
 
-The room manager and Phaser lobby now create and join four-letter rooms. The first online slice starts when another Explorer joins: the host simulates remote Explorer movement and wall collision from sequenced input-only messages, then sends role-filtered snapshots at 15 Hz. Clients interpolate those snapshots rather than deciding their own position. Remote walking and sprinting also create host-owned noise events at the same strengths and cadence as local movement. Up to three Explorer seats are supported.
+The room manager and Phaser lobby create and join four-letter rooms. A room has up to three Explorer seats and one Entity seat. The host simulates Explorer movement and wall collision from sequenced input-only messages, then sends role-filtered snapshots at 15 Hz. Clients interpolate those snapshots rather than deciding their own position. Remote walking and sprinting also create host-owned noise events at the same strengths and cadence as local movement. Entity input is handled separately and never creates an Explorer movement sprite.
 
-The host now validates guest pickup/drop/deposit/purchase requests at each guest's host-simulated position. Item state includes a carrier ID; only that carrier can drop or secure the item. The shared Explorer snapshot includes loot ownership, reveal state, team money, gate status, secured-relic count, and the host's final win/loss result. Disconnected Explorers drop any carried item at their last host-known position. Guest clients interpolate player snapshots and render shared carried items. The Entity snapshot intentionally omits player positions, item state, wallet, gate state, and round result.
+The host now validates guest pickup/drop/deposit/purchase requests at each guest's host-simulated position. Item state includes a carrier ID; only that carrier can drop or secure the item. The shared Explorer snapshot includes loot ownership, reveal state, team money, gate status, secured-relic count, and the host's final win/loss result. Disconnected Explorers drop any carried item at their last host-known position. Guest clients interpolate player snapshots and render shared carried items. The Entity snapshot intentionally omits player positions, item state, wallet, gate state, discovered rooms, and the round's outcome; it carries only a generic `gameEnded` flag.
 
-The Explorer HUD is a screen-space panel with visible HP and stamina bars, time, money, relic count, carried item, and room code/player count. It repositions on resize; it is not attached to the zoomed world camera. HP currently remains at 100 because damage/downing is a later milestone. Reconnect handling, latency display, damage/revives, and the playable Entity role still need implementation. Test the live connection with two browser tabs or devices before considering multiplayer ready.
+The Explorer HUD is a screen-space panel with visible HP and stamina bars, time, money, relic count, carried item, and room code/player count. It repositions on resize; it is not attached to the zoomed world camera. HP currently remains at 100 because damage/downing is a later milestone.
+
+`src/client/scenes/EntityScene.ts` renders the full room layout without player sprites. It consumes only the Entity allowlist: room layout, noise dots, temporary Echo Pulse spots, timer, and Entity resources. It does not read player coordinates, loot, wallet, gate state, discovered rooms, or individual Explorer status. The host regenerates Influence at 2 per second, grants one Dread every 30 seconds, and validates Echo Pulse requests. Echo Pulse costs 30 Influence and marks the loudest currently active noise trace for 3 seconds. The Entity receives only a generic `gameEnded` flag to end its view when the host ends the round.
+
+Reconnect handling, latency display, damage/revives, and the Entity's full threat/upgrade toolkit still need implementation. Test the live connection with two browser tabs or devices before considering multiplayer ready.
 
 ## Authority and privacy model for online play
 
@@ -44,7 +48,7 @@ Explorer snapshots may contain their own team information, discovered map data, 
 
 - join: requested role and protocol version.
 - welcome: assigned player ID, role, and match settings.
-- input: movement keys and requested action.
+- input: Explorer movement/action keys or a role-specific Entity ability request.
 - snapshot: role-filtered state, timestamp, and sequence number.
 - ability: Entity ability request.
 - purchase: Explorer purchase request.

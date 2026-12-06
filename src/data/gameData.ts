@@ -35,6 +35,14 @@ export const BALANCE = {
     gateKeyPrice: 250,
     relicsToSecure: 2
   },
+  entity: {
+    startingInfluence: 100,
+    influenceCap: 100,
+    influenceRegenPerSecond: 2,
+    echoPulseCost: 30,
+    echoPulseDurationMs: 3000,
+    dreadGainIntervalMs: 30000
+  },
   audio: {
     footstepVolume: 0.1,
     walkStepMs: 300,
