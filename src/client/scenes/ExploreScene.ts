@@ -11,7 +11,7 @@ import { restartSceneIfEnded } from "../../game/runLifecycle.js";
 import { getDropPosition } from "../../game/lootDrop.js";
 import { getPressedNetworkActions } from "../../game/networkActions.js";
 import { getEchoPulseTarget } from "../../game/entitySignals.js";
-import { canWispHit, createWispState, getWispNextPosition, recordWispHit } from "../../game/wisp.js";
+import { canWispHit, createWispState, findNearestWispNoise, getWispNextPosition, recordWispHit } from "../../game/wisp.js";
 import { claimLoot, dropLoot, secureLoot } from "../../game/teamLoot.js";
 import {
   LIFE_STATES,
@@ -732,9 +732,9 @@ export class ExploreScene extends Phaser.Scene {
     this.entityDread += amount;
   }
 
-  private applyLocalDamage(amount: number, source: string): void {
+  private applyLocalDamage(amount: number, source: string): boolean {
     const result = damageHealth(this.localHealthState(), amount, BALANCE.explorer);
-    if (result.appliedDamage <= 0) return;
+    if (result.appliedDamage <= 0) return false;
     this.setLocalHealthState(result.state);
     this.addEntityDread(BALANCE.entity.dreadOnExplorerHit);
     this.emitInteractionNoise(4);
@@ -748,11 +748,12 @@ export class ExploreScene extends Phaser.Scene {
     } else {
       this.showMessage(source + " hit you for " + result.appliedDamage + " damage.", 1600);
     }
+    return true;
   }
 
-  private applyRemoteDamage(remote: NetworkRemotePlayer, amount: number, source: string): void {
+  private applyRemoteDamage(remote: NetworkRemotePlayer, amount: number, source: string): boolean {
     const result = damageHealth(this.remoteHealthState(remote), amount, BALANCE.explorer);
-    if (result.appliedDamage <= 0) return;
+    if (result.appliedDamage <= 0) return false;
     this.setRemoteHealthState(remote, result.state);
     this.addEntityDread(BALANCE.entity.dreadOnExplorerHit);
     this.emitNoiseAt(remote.sprite.x, remote.sprite.y, 4);
@@ -766,6 +767,7 @@ export class ExploreScene extends Phaser.Scene {
     } else {
       this.showMessage(remote.displayName + " was hit by " + source + ".", 1500);
     }
+    return true;
   }
 
   private applyLocalStun(durationMs: number): void {
@@ -1657,8 +1659,9 @@ export class ExploreScene extends Phaser.Scene {
     if (this.entityWisp && this.entityWisp.expiresAt > now) return;
     if (this.entityInfluence < BALANCE.entity.wispInfluenceCost) return;
 
-    const recentNoise = getEchoPulseTarget(this.noiseEvents, now);
-    const spawn = recentNoise ?? {
+    // The Wisp enters at the mansion's central hall, then hunts noise traces.
+    // It never spawns at, or receives, a live Explorer position.
+    const spawn = {
       x: this.worldWidth / 2,
       y: this.worldHeight / 2
     };
@@ -1682,7 +1685,7 @@ export class ExploreScene extends Phaser.Scene {
       return;
     }
 
-    const target = getEchoPulseTarget(this.noiseEvents, time);
+    const target = findNearestWispNoise(this.noiseEvents, wisp.x, wisp.y, time);
     if (target) {
       const walls = this.getVisionWallBounds();
       const next = getWispNextPosition(
@@ -1712,8 +1715,8 @@ export class ExploreScene extends Phaser.Scene {
       if (isPointBlockedByWalls(wisp.x, wisp.y, x, y, this.getVisionWallBounds())) return;
       if (!canWispHit(this.entityWisp, playerId, time, BALANCE.entity.wispHitCooldownMs)) return;
 
+      if (!applyDamage()) return;
       this.entityWisp = recordWispHit(this.entityWisp!, playerId, time);
-      applyDamage();
       applyStun();
     };
 
