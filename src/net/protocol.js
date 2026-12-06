@@ -138,7 +138,7 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
   };
 
   if (viewerRole === ROLES.EXPLORER) {
-    snapshot.players = pickList(state.players, ["id", "name", "x", "y", "health", "status"]);
+    snapshot.players = pickList(state.players, ["id", "name", "x", "y", "health", "stamina", "status"]);
     snapshot.loot = pickList(state.loot, ["id", "x", "y", "kind", "state"]);
     snapshot.discoveredRooms = Array.isArray(state.discoveredRooms)
       ? state.discoveredRooms.filter((id) => typeof id === "string" || Number.isInteger(id))
