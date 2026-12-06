@@ -1329,6 +1329,7 @@ export class ExploreScene extends Phaser.Scene {
     }
 
     item.state = "carried";
+    item.carrierId = this.networkRoom?.localPlayer.id;
     this.carried = item;
     this.updateCarriedLootVisual();
     this.emitInteractionNoise(2);
@@ -1345,6 +1346,7 @@ export class ExploreScene extends Phaser.Scene {
     item.x = dropPoint.x;
     item.y = dropPoint.y;
     item.state = "world";
+    item.carrierId = undefined;
     item.lightRevealed = true;
     item.sprite
       // Render just below the Explorer's feet so the item is visible while
@@ -1363,6 +1365,7 @@ export class ExploreScene extends Phaser.Scene {
     if (!this.carried) return;
     const item = this.carried;
     item.state = "secured";
+    item.carrierId = undefined;
     this.carried = null;
 
     if (item.kind === "valuable") {
@@ -1378,7 +1381,11 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private buyGateKey(): void {
-    if (!this.isAtVan()) {
+    this.buyGateKeyAt(this.player.x, this.player.y);
+  }
+
+  private buyGateKeyAt(x: number, y: number): void {
+    if (!this.isAtVanPosition(x, y)) {
       this.showMessage("The shop is at the van.", 1400);
       return;
     }
@@ -1393,18 +1400,26 @@ export class ExploreScene extends Phaser.Scene {
     }
 
     this.money -= price;
+    this.applyGateUnlocked();
+    this.sound.play("doorOpen", { volume: 0.55 });
+    this.showMessage("Gate key purchased. The sealed wing is open.", 2400);
+  }
+
+  private applyGateUnlocked(): void {
     this.gateUnlocked = true;
     this.gateParts.forEach((part) => {
       const body = part.body as Phaser.Physics.Arcade.StaticBody;
       body.enable = false;
       part.setVisible(false);
     });
-    this.sound.play("doorOpen", { volume: 0.55 });
-    this.showMessage("Gate key purchased. The sealed wing is open.", 2400);
+  }
+
+  private isAtVanPosition(x: number, y: number): boolean {
+    return Phaser.Math.Distance.Between(x, y, this.vanX, this.vanY) < 82;
   }
 
   private isAtVan(): boolean {
-    return Phaser.Math.Distance.Between(this.player.x, this.player.y, this.vanX, this.vanY) < 82;
+    return this.isAtVanPosition(this.player.x, this.player.y);
   }
 
   private distanceToNearestLockedGate(): number {
@@ -1418,10 +1433,14 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private emitInteractionNoise(intensity: number): void {
+    this.emitNoiseAt(this.player.x, this.player.y, intensity);
+  }
+
+  private emitNoiseAt(x: number, y: number, intensity: number): void {
     const now = this.time.now;
     this.noiseEvents.push({
-      x: this.player.x,
-      y: this.player.y,
+      x,
+      y,
       intensity,
       createdAt: now,
       expiresAt: now + 1800
