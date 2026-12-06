@@ -158,9 +158,10 @@ export class PeerRoom {
     }
 
     const peer = await peerFactory();
+    let connection = null;
     try {
       await waitForOpen(peer);
-      const connection = peer.connect(roomPeerId(code), { reliable: true });
+      connection = peer.connect(roomPeerId(code), { reliable: true });
       await waitForOpen(connection);
       const handshakePromise = waitForHandshakeMessage(connection);
       connection.send(createJoinMessage(role, displayName));
@@ -196,6 +197,7 @@ export class PeerRoom {
       callbacks.onStatus?.("joined");
       return room;
     } catch (error) {
+      connection?.close?.();
       peer.destroy?.();
       throw error;
     }
@@ -320,6 +322,7 @@ export class PeerRoom {
     this.closed = true;
     for (const connection of this.peerConnections.values()) connection.close();
     this.peerConnections.clear();
+    this.connection?.close?.();
     this.players.clear();
     this.peer.destroy?.();
     this.callbacks.onStatus?.("closed");
