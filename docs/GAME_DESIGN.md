@@ -34,6 +34,13 @@ This is deliberately an early playable slice, not yet the complete multiplayer M
 - M: toggle the explored-room map.
 - R: restart after the round ends.
 
+## Sight and fog
+
+- Explorers have only a small ambient sight radius around themselves. The rest of the mansion is covered by dense fog.
+- A flashlight reveals a directional cone, not the whole room. Valuables and relics stay hidden until an Explorer gets close or a flashlight illuminates them.
+- An illuminated item is only visible again while it is in the Explorer's current beam or small local sight radius; item discovery never creates a map-wide outline.
+- The Entity must also use limited, role-specific vision when its playable scene is introduced. Its normal information remains noise events and temporary spots, not live Explorer positions or an omniscient view.
+
 ## Design guardrails
 
 - Keep the camera and all gameplay fully top-down 2D.

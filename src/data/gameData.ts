@@ -17,6 +17,13 @@ export const BALANCE = {
     flashlightRange: 220,
     flashlightAngleDegrees: 70
   },
+  vision: {
+    darknessAlpha: 0.9,
+    explorer: {
+      ambientRadius: 88,
+      itemProximityRadius: 58
+    }
+  },
   round: {
     durationSeconds: 20 * 60,
     gateKeyPrice: 250,
