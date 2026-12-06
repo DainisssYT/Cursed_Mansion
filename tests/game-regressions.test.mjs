@@ -350,7 +350,7 @@ test("network join and input messages are versioned and contain requests, not au
     up: true, down: false, left: false, right: false,
     sneak: false, sprint: true, interact: false, drop: true,
     flashlight: false, map: false, buy: false, entityPulse: false, summonWisp: false,
-    revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false,
+    hauntFurniture: false, revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false,
     hauntFurniture: false
   });
   assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
@@ -597,14 +597,14 @@ test("network action keys are transmitted and rising edges only trigger each act
   const first = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {});
   assert.deepEqual(first, {
     interact: true, drop: true, buy: false, entityPulse: false, summonWisp: false,
-    medkit: false, buyBandage: false, buyMedkit: false, hauntFurniture: false
+    hauntFurniture: false, medkit: false, buyBandage: false, buyMedkit: false, hauntFurniture: false
   });
   const held = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {
     interact: true, drop: true, buy: false
   });
   assert.deepEqual(held, {
     interact: false, drop: false, buy: false, entityPulse: false, summonWisp: false,
-    medkit: false, buyBandage: false, buyMedkit: false, hauntFurniture: false
+    hauntFurniture: false, medkit: false, buyBandage: false, buyMedkit: false, hauntFurniture: false
   });
 });
 
