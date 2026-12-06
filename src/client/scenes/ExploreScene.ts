@@ -49,6 +49,7 @@ interface NetworkRemotePlayer {
   sprite: Phaser.GameObjects.Sprite;
   keys: Record<string, boolean>;
   updatedAt: number;
+  health: number;
   stamina: number;
   sprintLocked: boolean;
   lastMode: string;
