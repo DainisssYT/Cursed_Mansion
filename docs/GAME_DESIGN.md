@@ -30,6 +30,7 @@ This remains an early playable slice, not the complete multiplayer MVP. Health/d
 - Aim with the mouse: point the flashlight.
 - F: toggle flashlight.
 - E: pick up an object, or return the carried object at the van.
+- G: drop the carried object at the Explorer's current position.
 - B: buy the sealed-wing key while standing at the van.
 - M: toggle the explored-room map.
 - R: restart after the round ends.
