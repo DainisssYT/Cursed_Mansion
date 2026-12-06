@@ -386,6 +386,7 @@ export class ExploreScene extends Phaser.Scene {
   update(time: number, delta: number): void {
     if (this.ended) return;
 
+    if (this.networkMode !== "client") this.updateLocalHealth(delta);
     this.updateMovement(time, delta);
     if (this.networkMode === "host") {
       this.updateHostRemotePlayers(time, delta);
@@ -737,7 +738,7 @@ export class ExploreScene extends Phaser.Scene {
 
   private applyRemoteStun(remote: NetworkRemotePlayer, durationMs: number): void {
     this.setRemoteHealthState(remote, addStun(this.remoteHealthState(remote), durationMs));
-    remote.sprite.setVelocity(0, 0);
+    (remote.sprite as Phaser.Physics.Arcade.Sprite).setVelocity(0, 0);
   }
 
   private updateLocalHealth(delta: number): void {
