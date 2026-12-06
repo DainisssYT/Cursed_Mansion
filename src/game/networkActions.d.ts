@@ -6,4 +6,7 @@ export function getPressedNetworkActions(
   drop: boolean;
   buy: boolean;
   entityPulse: boolean;
+  medkit: boolean;
+  buyBandage: boolean;
+  buyMedkit: boolean;
 };
