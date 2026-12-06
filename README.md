@@ -22,8 +22,8 @@ Run regression tests with npm test. Create a production build with npm run build
 
 1. Open the game in one browser and choose **Create Online Room**.
 2. Share the four-letter code shown in the lobby.
-3. In a second browser or on another device, choose **Join Online Room**, type the code, and press Enter.
-4. The host enters as an Explorer. Guests can join as Explorers or as the Entity. The host remains authoritative for the match.
+3. In another browser or device, choose **Join as Explorer** or **Join as Entity**, type the code, and press Enter.
+4. The room supports up to three Explorers and one Entity. The host is always an Explorer and remains authoritative for the match.
 
 Online Explorer interactions are host-authoritative: press E to pick up or deposit, G to drop, and B to buy the gate key at the van. Every Explorer sees the shared loot and team wallet. The Entity uses the overhead map and presses Space (or clicks Echo Pulse) to spend 30 Influence and briefly mark the loudest recent noise. Noise traces and short-lived Echo marks are not live player markers. Peer-to-peer connections use PeerJS Cloud for signaling and may be blocked by some school, mobile, or corporate networks.
 
