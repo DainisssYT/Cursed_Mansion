@@ -96,6 +96,7 @@ export class ExploreScene extends Phaser.Scene {
   private nextNoiseAt = 0;
   private messageUntil = 0;
   private ended = false;
+  private won = false;
   private lastMode = "Walking";
   private networkRoom: PeerRoom | null = null;
   private networkMode: "host" | "client" | null = null;
@@ -174,6 +175,7 @@ export class ExploreScene extends Phaser.Scene {
     this.nextNoiseAt = 0;
     this.messageUntil = 0;
     this.ended = false;
+    this.won = false;
     this.restarting = false;
     this.lastMode = "Walking";
     this.remotePlayers.clear();
@@ -950,6 +952,9 @@ export class ExploreScene extends Phaser.Scene {
     }
     this.networkPlayerCount = players.length;
     if (Number.isFinite(snapshot.remainingMs)) this.remainingMs = Math.max(0, Number(snapshot.remainingMs));
+    if (snapshot.gameEnded === true && !this.ended) {
+      this.finishRun(snapshot.explorersWon === true);
+    }
   }
 
   private updateClientNetworkPlayers(delta: number): void {
@@ -1035,6 +1040,8 @@ export class ExploreScene extends Phaser.Scene {
       teamMoney: this.money,
       gateUnlocked: this.gateUnlocked,
       securedRelics: this.loot.filter((item) => item.kind === "relic" && item.state === "secured").length,
+      gameEnded: this.ended,
+      explorersWon: this.won,
       discoveredRooms: [...this.exploredRooms],
       visibleThreats: []
     });
@@ -1607,7 +1614,9 @@ export class ExploreScene extends Phaser.Scene {
   private finishRun(won: boolean): void {
     if (this.ended) return;
     this.ended = true;
+    this.won = won;
     this.player.setVelocity(0, 0);
+    if (this.networkMode === "host") this.broadcastNetworkSnapshot(this.time.now);
     const title = won ? "THE RELICS ARE SAFE" : "TIME HAS RUN OUT";
     const subtitle = won
       ? "You escaped with both relics and $" + this.money + "."
