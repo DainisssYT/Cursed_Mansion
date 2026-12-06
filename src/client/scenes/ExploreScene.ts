@@ -51,6 +51,7 @@ interface NetworkRemotePlayer {
   lastMode: string;
   targetX: number;
   targetY: number;
+  nextNoiseAt: number;
 }
 
 interface ExploreSceneData {
@@ -709,7 +710,8 @@ export class ExploreScene extends Phaser.Scene {
       sprintLocked: false,
       lastMode: "Walking",
       targetX: x,
-      targetY: y
+      targetY: y,
+      nextNoiseAt: 0
     };
     this.remotePlayers.set(playerId, remote);
     return remote;
@@ -760,6 +762,19 @@ export class ExploreScene extends Phaser.Scene {
       );
       remote.stamina = staminaState.stamina;
       remote.sprintLocked = staminaState.sprintLocked;
+
+      // Remote walking and sprinting create the same host-owned noise events
+      // as local movement, so the future Entity role will hear the whole team.
+      if (moving && !sneaking && time >= remote.nextNoiseAt) {
+        this.noiseEvents.push({
+          x: sprite.x,
+          y: sprite.y,
+          intensity: sprinting ? 3 : 1,
+          createdAt: time,
+          expiresAt: time + (sprinting ? 2400 : 1100)
+        });
+        remote.nextNoiseAt = time + (sprinting ? 350 : 650);
+      }
     }
   }
 
