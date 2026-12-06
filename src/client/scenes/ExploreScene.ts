@@ -61,6 +61,14 @@ interface TemporarySpot {
   expiresAt: number;
 }
 
+interface EntityWisp {
+  id: string;
+  x: number;
+  y: number;
+  expiresAt: number;
+  lastHitAtByPlayer: Record<string, number>;
+}
+
 interface NetworkRemotePlayer {
   id: string;
   displayName: string;
@@ -152,6 +160,10 @@ export class ExploreScene extends Phaser.Scene {
   private nextEntityDreadAt = BALANCE.entity.dreadGainIntervalMs;
   private nextEntitySpotId = 0;
   private entityTemporarySpots: TemporarySpot[] = [];
+  private entityWisp: EntityWisp | null = null;
+  private wispGraphic!: Phaser.GameObjects.Graphics;
+  private nextWispReadyAt = 0;
+  private nextWispId = 0;
 
   private readonly worldWidth = BALANCE.world.columns * BALANCE.world.roomWidth;
   private readonly worldHeight = BALANCE.world.rows * BALANCE.world.roomHeight + BALANCE.world.outsideHeight;
@@ -246,6 +258,9 @@ export class ExploreScene extends Phaser.Scene {
     this.nextEntityDreadAt = BALANCE.entity.dreadGainIntervalMs;
     this.nextEntitySpotId = 0;
     this.entityTemporarySpots = [];
+    this.entityWisp = null;
+    this.nextWispReadyAt = 0;
+    this.nextWispId = 0;
   }
 
   create(data: ExploreSceneData = {}): void {
@@ -315,6 +330,7 @@ export class ExploreScene extends Phaser.Scene {
       .setScale(1 / fogScale)
       .setDepth(40);
     this.flashlightGraphic = this.add.graphics().setDepth(41);
+    this.wispGraphic = this.add.graphics().setDepth(59);
     this.updateFlashlight();
     this.redrawFog(0);
 
@@ -391,6 +407,7 @@ export class ExploreScene extends Phaser.Scene {
     if (this.networkMode === "host") {
       this.updateHostRemotePlayers(time, delta);
       this.updateEntityResources(time, delta);
+      this.updateEntityWisp(time, delta);
       this.entityTemporarySpots = this.entityTemporarySpots.filter((spot) => spot.expiresAt > time);
       if (time >= this.nextNetworkSnapshotAt) {
         this.nextNetworkSnapshotAt = time + 1000 / 15;
@@ -402,6 +419,7 @@ export class ExploreScene extends Phaser.Scene {
 
     this.updateFlashlight();
     this.updateNetworkPlayerVisibility();
+    this.updateEntityWispGraphic(time);
     this.redrawFog(time);
     this.updateLootVisibility();
     this.revealCurrentRoom();
@@ -956,6 +974,7 @@ export class ExploreScene extends Phaser.Scene {
           const pressed = getPressedNetworkActions(input.keys, this.entityInputKeys);
           this.entityInputKeys = input.keys;
           if (pressed.entityPulse) this.activateEntityPulse();
+          if (pressed.summonWisp) this.activateEntityWisp();
           return;
         }
         if (input.role !== "explorer") return;
@@ -1465,6 +1484,27 @@ export class ExploreScene extends Phaser.Scene {
     if (Number.isFinite(snapshot.teamMoney)) this.money = Math.max(0, Number(snapshot.teamMoney));
     if (snapshot.gateUnlocked === true && !this.gateUnlocked) this.applyGateUnlocked();
 
+    const threats = Array.isArray(snapshot.visibleThreats)
+      ? snapshot.visibleThreats as Array<Record<string, unknown>>
+      : [];
+    const wispThreat = threats.find((threat) =>
+      threat.kind === "wisp" &&
+      threat.state === "active" &&
+      typeof threat.id === "string" &&
+      Number.isFinite(threat.x) &&
+      Number.isFinite(threat.y) &&
+      Number.isFinite(threat.expiresAt)
+    );
+    this.entityWisp = wispThreat
+      ? {
+          id: String(wispThreat.id),
+          x: Number(wispThreat.x),
+          y: Number(wispThreat.y),
+          expiresAt: this.time.now + Math.max(0, Number(wispThreat.expiresAt) - Number(snapshot.serverTime ?? 0)),
+          lastHitAtByPlayer: {}
+        }
+      : null;
+
     if (Array.isArray(snapshot.loot)) {
       const knownLoot = new Map(this.loot.map((item) => [item.id, item]));
       for (const rawItem of snapshot.loot as Array<Record<string, unknown>>) {
@@ -1607,6 +1647,123 @@ export class ExploreScene extends Phaser.Scene {
     });
   }
 
+  private activateEntityWisp(): void {
+    if (this.networkMode !== "host" || !this.networkRoom) return;
+    const now = this.time.now;
+
+    if (this.entityDread < BALANCE.entity.wispUnlockDread) return;
+    if (now < this.nextWispReadyAt) return;
+    if (this.entityWisp && this.entityWisp.expiresAt > now) return;
+    if (this.entityInfluence < BALANCE.entity.wispInfluenceCost) return;
+
+    const recentNoise = getEchoPulseTarget(this.noiseEvents, now);
+    const spawn = recentNoise ?? {
+      x: this.worldWidth / 2,
+      y: this.worldHeight / 2
+    };
+
+    this.entityInfluence -= BALANCE.entity.wispInfluenceCost;
+    this.nextWispReadyAt = now + BALANCE.entity.wispSummonCooldownMs;
+    this.entityWisp = {
+      id: "wisp-" + (++this.nextWispId),
+      x: spawn.x,
+      y: spawn.y,
+      expiresAt: now + BALANCE.entity.wispDurationMs,
+      lastHitAtByPlayer: {}
+    };
+  }
+
+  private updateEntityWisp(time: number, delta: number): void {
+    if (!this.entityWisp) return;
+    const wisp = this.entityWisp;
+    if (wisp.expiresAt <= time) {
+      this.entityWisp = null;
+      return;
+    }
+
+    const target = getEchoPulseTarget(this.noiseEvents, time);
+    if (target) {
+      const dx = target.x - wisp.x;
+      const dy = target.y - wisp.y;
+      const distance = Math.hypot(dx, dy);
+      if (distance > 1) {
+        const step = Math.min(distance, BALANCE.entity.wispSpeed * Math.max(0, delta) / 1000);
+        const nextX = wisp.x + (dx / distance) * step;
+        const nextY = wisp.y + (dy / distance) * step;
+        const walls = this.getVisionWallBounds();
+
+        if (!isPointBlockedByWalls(wisp.x, wisp.y, nextX, nextY, walls)) {
+          wisp.x = nextX;
+          wisp.y = nextY;
+        } else {
+          const canMoveX = !isPointBlockedByWalls(wisp.x, wisp.y, nextX, wisp.y, walls);
+          const canMoveY = !isPointBlockedByWalls(wisp.x, wisp.y, wisp.x, nextY, walls);
+          if (canMoveX) wisp.x = nextX;
+          if (canMoveY) wisp.y = nextY;
+        }
+      }
+    }
+
+    const attackIfClose = (
+      playerId: string,
+      x: number,
+      y: number,
+      lifeState: string,
+      applyDamage: () => void,
+      applyStun: () => void
+    ) => {
+      if (lifeState !== LIFE_STATES.ALIVE) return;
+      if (Phaser.Math.Distance.Between(wisp.x, wisp.y, x, y) > BALANCE.entity.wispTouchRadius) return;
+      if (isPointBlockedByWalls(wisp.x, wisp.y, x, y, this.getVisionWallBounds())) return;
+      if (time - (wisp.lastHitAtByPlayer[playerId] ?? Number.NEGATIVE_INFINITY) < BALANCE.entity.wispHitCooldownMs) return;
+
+      wisp.lastHitAtByPlayer[playerId] = time;
+      applyDamage();
+      applyStun();
+    };
+
+    const localId = this.localExplorerId();
+    attackIfClose(
+      localId,
+      this.player.x,
+      this.player.y,
+      this.lifeState,
+      () => this.applyLocalDamage(BALANCE.entity.wispDamage, "the Wisp"),
+      () => this.applyLocalStun(BALANCE.entity.wispStunMs)
+    );
+
+    for (const remote of this.remotePlayers.values()) {
+      attackIfClose(
+        remote.id,
+        remote.sprite.x,
+        remote.sprite.y,
+        remote.lifeState,
+        () => this.applyRemoteDamage(remote, BALANCE.entity.wispDamage, "the Wisp"),
+        () => this.applyRemoteStun(remote, BALANCE.entity.wispStunMs)
+      );
+    }
+  }
+
+  private updateEntityWispGraphic(time: number): void {
+    if (!this.wispGraphic) return;
+    this.wispGraphic.clear();
+    const wisp = this.entityWisp;
+    if (!wisp || wisp.expiresAt <= time) return;
+
+    const distance = Phaser.Math.Distance.Between(this.player.x, this.player.y, wisp.x, wisp.y);
+    const visible = !this.isPointBlockedByWall(wisp.x, wisp.y, this.getVisionWallBounds()) &&
+      (distance <= BALANCE.vision.explorer.ambientRadius || this.isInsideFlashlight(wisp.x, wisp.y));
+    if (!visible) return;
+
+    const pulse = 0.76 + Math.sin(time / 95) * 0.18;
+    this.wispGraphic.fillStyle(0x9b7de4, 0.2 * pulse);
+    this.wispGraphic.fillCircle(wisp.x, wisp.y, 22);
+    this.wispGraphic.fillStyle(0xb9a1f2, 0.95);
+    this.wispGraphic.fillCircle(wisp.x, wisp.y, 8);
+    this.wispGraphic.lineStyle(2, 0xe4d8ff, 0.72 * pulse);
+    this.wispGraphic.strokeCircle(wisp.x, wisp.y, 14 + Math.sin(time / 120) * 2);
+  }
+
   private broadcastNetworkSnapshot(time: number): void {
     if (!this.networkRoom || this.networkMode !== "host") return;
     const players: Array<Record<string, unknown>> = [{
@@ -1664,7 +1821,8 @@ export class ExploreScene extends Phaser.Scene {
       entityResources: {
         influence: this.entityInfluence,
         influenceCap: BALANCE.entity.influenceCap,
-        dread: this.entityDread
+        dread: this.entityDread,
+        wispCooldownMsRemaining: Math.max(0, this.nextWispReadyAt - time)
       },
       loot: this.loot.map((item) => ({
         id: item.id,
@@ -1681,7 +1839,16 @@ export class ExploreScene extends Phaser.Scene {
       gameEnded: this.ended,
       explorersWon: this.won,
       discoveredRooms: [...this.exploredRooms],
-      visibleThreats: []
+      visibleThreats: this.entityWisp && this.entityWisp.expiresAt > time
+        ? [{
+            id: this.entityWisp.id,
+            kind: "wisp",
+            x: this.entityWisp.x,
+            y: this.entityWisp.y,
+            state: "active",
+            expiresAt: this.entityWisp.expiresAt
+          }]
+        : []
     });
   }
 
