@@ -268,7 +268,7 @@ export class EntityScene extends Phaser.Scene {
     this.timeText.setPosition(width - 22, 48);
 
     const top = 88;
-    const bottom = 128;
+    const bottom = 170;
     const availableWidth = Math.max(180, width - 48);
     const availableHeight = Math.max(150, height - top - bottom);
     const worldAspect = this.worldWidth / this.worldHeight;
