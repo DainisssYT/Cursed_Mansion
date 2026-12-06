@@ -9,4 +9,5 @@ export function getPressedNetworkActions(
   medkit: boolean;
   buyBandage: boolean;
   buyMedkit: boolean;
+  summonWisp: boolean;
 };
