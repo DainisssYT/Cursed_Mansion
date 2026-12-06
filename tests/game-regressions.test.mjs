@@ -356,7 +356,8 @@ test("network join and input messages are versioned and contain requests, not au
     up: true, down: false, left: false, right: false,
     sneak: false, sprint: true, interact: false, drop: true,
     flashlight: false, map: false, buy: false, entityPulse: false, summonWisp: false,
-    hauntFurniture: false, revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false
+    hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
+    revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false
   });
   assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
   assert.equal(isValidInputMessage({
@@ -602,14 +603,16 @@ test("network action keys are transmitted and rising edges only trigger each act
   const first = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {});
   assert.deepEqual(first, {
     interact: true, drop: true, buy: false, entityPulse: false, summonWisp: false,
-    hauntFurniture: false, medkit: false, buyBandage: false, buyMedkit: false
+    hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
+    medkit: false, buyBandage: false, buyMedkit: false
   });
   const held = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {
     interact: true, drop: true, buy: false
   });
   assert.deepEqual(held, {
     interact: false, drop: false, buy: false, entityPulse: false, summonWisp: false,
-    hauntFurniture: false, medkit: false, buyBandage: false, buyMedkit: false, hauntFurniture: false
+    hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
+    medkit: false, buyBandage: false, buyMedkit: false, hauntFurniture: false
   });
 });
 
@@ -1190,7 +1193,7 @@ test("Entity Wisp summon request is an edge-triggered Entity-only input", async 
   assert.equal(input.keys.summonWisp, true);
   assert.equal(isValidInputMessage({ ...input, x: 999, y: 999 }), false);
   assert.ok(scene.includes("if (pressed.summonWisp) this.activateEntityWisp()"));
-  assert.ok(scene.includes("this.entityDread < BALANCE.entity.wispUnlockDread"));
+  assert.ok(scene.includes("this.entityProgression.dreadEarned < BALANCE.entity.wispUnlockDread"));
   assert.ok(scene.includes("this.entityInfluence < BALANCE.entity.wispInfluenceCost"));
   assert.ok(scene.includes("if (this.ended || this.networkMode !== \"host\" || !this.networkRoom) return;"));
   assert.ok(entity.includes("summonWisp: this.keys.summon.isDown"));
