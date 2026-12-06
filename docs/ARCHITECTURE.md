@@ -76,3 +76,8 @@ The Pages workflow first runs actions/configure-pages@v5 with the workflow token
 GitHub Free supports Pages only for public repositories. GitHub Pro, Team, and Enterprise support Pages from private repositories. A Pages site is public on the internet by default even if its source repository is private; private Pages publishing requires GitHub Enterprise Cloud. The repository's visibility must not be changed without explicit approval.
 
 Peer-to-peer calls may fail on restricted school, mobile, or corporate networks. Keep simulation code independent from PeerJS so a TURN relay or alternate host can be added later.
+
+
+## Match-only Entity passive upgrades
+
+The host stores Entity passive levels in the match-scoped `EntityProgressionState`: Stronger Influence Flow (three levels) and Deeper Reserves (two levels). Their cost arrays and per-level effects are defined in `src/data/gameData.ts`. The Entity client sends only rising-edge purchase requests (`buyInfluenceFlow`, `buyDeeperReserves`); the host validates current Dread, level cap, and round state before changing progression. The host alone applies the increased Influence regeneration and cap. The Entity snapshot allowlist contains only `influenceFlowLevel` and `deeperReservesLevel` alongside the resulting Influence value/cap; Explorer snapshots never include Entity progression. Restarting a match creates a fresh progression state, so no passive level persists between matches.

@@ -19,7 +19,9 @@ import { getEchoPulseTarget } from "../src/game/entitySignals.js";
 import {
   createEntityProgressionState,
   gainEntityDread,
+  getEntityPassiveEffects,
   getEntityUpgradeEffects,
+  purchaseEntityPassive,
   purchaseEntityUpgrade
 } from "../src/game/entityProgression.js";
 import {
@@ -357,6 +359,7 @@ test("network join and input messages are versioned and contain requests, not au
     sneak: false, sprint: true, interact: false, drop: true,
     flashlight: false, map: false, buy: false, entityPulse: false, summonWisp: false,
     hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
+    buyInfluenceFlow: false, buyDeeperReserves: false,
     revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false
   });
   assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
@@ -604,6 +607,7 @@ test("network action keys are transmitted and rising edges only trigger each act
   assert.deepEqual(first, {
     interact: true, drop: true, buy: false, entityPulse: false, summonWisp: false,
     hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
+    buyInfluenceFlow: false, buyDeeperReserves: false,
     medkit: false, buyBandage: false, buyMedkit: false
   });
   const held = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {
@@ -831,7 +835,8 @@ test("Entity resource regeneration and Echo Pulse costs come from balance data",
   assert.ok(balance.includes("echoPulseDurationMs: 3000"));
   assert.ok(balance.includes("startingInfluence: 30"));
   assert.ok(balance.includes("dreadGainIntervalMs: 5000"));
-  assert.ok(scene.includes("this.entityInfluence + BALANCE.entity.influenceRegenPerSecond * delta / 1000"));
+  assert.ok(scene.includes("const influenceRegen = BALANCE.entity.influenceRegenPerSecond + passiveEffects.influenceRegenBonusPerSecond"));
+  assert.ok(scene.includes("this.entityInfluence + influenceRegen * delta / 1000"));
   assert.ok(scene.includes("this.entityInfluence -= BALANCE.entity.echoPulseCost"));
 });
 
@@ -1480,7 +1485,8 @@ test("Entity Dread tracks spendable and lifetime earned balances separately", ()
   assert.deepEqual(state, {
     dread: 0,
     dreadEarned: 0,
-    upgrades: { lingeringEcho: false, wispHaste: false, hauntReach: false }
+    upgrades: { lingeringEcho: false, wispHaste: false, hauntReach: false },
+    passives: { influenceFlow: 0, deeperReserves: 0 }
   });
 
   state = gainEntityDread(state, 85);
@@ -1523,6 +1529,7 @@ test("Entity upgrades are one-time, spendable-Dread purchases with no match pers
     wispHaste: false,
     hauntReach: false
   });
+  assert.deepEqual(nextMatch.passives, { influenceFlow: 0, deeperReserves: 0 });
   assert.equal(nextMatch.dread, 0);
   assert.equal(nextMatch.dreadEarned, 0);
 });
@@ -1557,6 +1564,57 @@ test("Entity upgrade effects are exact, deterministic and separate from base sta
   assert.equal(state.dreadEarned, 105);
 });
 
+test("Entity passive upgrades spend Dread by level, cap levels and affect Influence deterministically", () => {
+  let state = gainEntityDread(createEntityProgressionState(), 500);
+  assert.deepEqual(getEntityPassiveEffects(state), {
+    influenceRegenBonusPerSecond: 0,
+    influenceCapBonus: 0
+  });
+
+  let purchase = purchaseEntityPassive(state, "influenceFlow", 50, 3);
+  assert.equal(purchase.purchased, true);
+  state = purchase.state;
+  assert.equal(state.passives.influenceFlow, 1);
+  assert.equal(state.dread, 450);
+  assert.equal(state.dreadEarned, 500);
+
+  purchase = purchaseEntityPassive(state, "influenceFlow", 90, 3);
+  assert.equal(purchase.purchased, true);
+  state = purchase.state;
+  purchase = purchaseEntityPassive(state, "influenceFlow", 140, 3);
+  assert.equal(purchase.purchased, true);
+  state = purchase.state;
+  assert.equal(state.passives.influenceFlow, 3);
+  assert.equal(state.dread, 220);
+  assert.deepEqual(getEntityPassiveEffects(state), {
+    influenceRegenBonusPerSecond: 3,
+    influenceCapBonus: 0
+  });
+
+  purchase = purchaseEntityPassive(state, "influenceFlow", 1, 3);
+  assert.equal(purchase.purchased, false);
+  assert.equal(purchase.reason, "max-level");
+  assert.equal(purchase.state, state);
+
+  purchase = purchaseEntityPassive(state, "deeperReserves", 60, 2);
+  assert.equal(purchase.purchased, true);
+  state = purchase.state;
+  purchase = purchaseEntityPassive(state, "deeperReserves", 110, 2);
+  assert.equal(purchase.purchased, true);
+  state = purchase.state;
+  assert.equal(state.passives.deeperReserves, 2);
+  assert.equal(state.dread, 50);
+  assert.deepEqual(getEntityPassiveEffects(state), {
+    influenceRegenBonusPerSecond: 3,
+    influenceCapBonus: 50
+  });
+  assert.equal(purchaseEntityPassive(state, "deeperReserves", 1, 2).reason, "max-level");
+  assert.equal(purchaseEntityPassive(state, "unknown", 1, 2).reason, "invalid");
+
+  const freshMatch = createEntityProgressionState();
+  assert.deepEqual(freshMatch.passives, { influenceFlow: 0, deeperReserves: 0 });
+});
+
 test("Entity role snapshots expose only its own Dread progression and purchased upgrade flags", () => {
   const entity = createRoleFilteredSnapshot({
     sequence: 10,
@@ -1572,6 +1630,8 @@ test("Entity role snapshots expose only its own Dread progression and purchased 
       lingeringEcho: true,
       wispHaste: false,
       hauntReach: true,
+      influenceFlowLevel: 2,
+      deeperReservesLevel: 1,
       wispCooldownMsRemaining: 0,
       hauntedFurnitureCooldownMsRemaining: 5000
     },
@@ -1587,6 +1647,8 @@ test("Entity role snapshots expose only its own Dread progression and purchased 
     lingeringEcho: true,
     wispHaste: false,
     hauntReach: true,
+    influenceFlowLevel: 2,
+    deeperReservesLevel: 1,
     wispCooldownMsRemaining: 0,
     hauntedFurnitureCooldownMsRemaining: 5000
   });
@@ -1606,11 +1668,15 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   const input = createInputMessage(60, {
     buyLingeringEcho: true,
     buyWispHaste: false,
-    buyHauntReach: true
+    buyHauntReach: true,
+    buyInfluenceFlow: true,
+    buyDeeperReserves: false
   });
   assert.equal(isValidInputMessage(input), true);
   assert.equal(input.keys.buyLingeringEcho, true);
   assert.equal(input.keys.buyHauntReach, true);
+  assert.equal(input.keys.buyInfluenceFlow, true);
+  assert.equal(input.keys.buyDeeperReserves, false);
   assert.equal(isValidInputMessage({ ...input, keys: { ...input.keys, arbitrary: true } }), false);
 
   const pressed = getPressedNetworkActions(input.keys, {});
@@ -1618,16 +1684,28 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.equal(pressed.buyHauntReach, true);
   assert.equal(getPressedNetworkActions(input.keys, input.keys).buyLingeringEcho, false);
   assert.ok(actions.includes('"buyLingeringEcho"'));
+  assert.ok(actions.includes('"buyInfluenceFlow"'));
+  assert.ok(actions.includes('"buyDeeperReserves"'));
   assert.ok(protocol.includes('"buyLingeringEcho"'));
+  assert.ok(protocol.includes('"buyInfluenceFlow"'));
+  assert.ok(protocol.includes('"buyDeeperReserves"'));
   assert.ok(scene.includes('if (pressed.buyLingeringEcho) this.buyEntityUpgrade("lingeringEcho")'));
   assert.ok(scene.includes('if (pressed.buyWispHaste) this.buyEntityUpgrade("wispHaste")'));
   assert.ok(scene.includes('if (pressed.buyHauntReach) this.buyEntityUpgrade("hauntReach")'));
+  assert.ok(scene.includes('if (pressed.buyInfluenceFlow) this.buyEntityPassive("influenceFlow")'));
+  assert.ok(scene.includes('if (pressed.buyDeeperReserves) this.buyEntityPassive("deeperReserves")'));
   assert.ok(scene.includes('if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;'));
+  assert.ok(scene.includes('purchaseEntityPassiveState(this.entityProgression, key, cost, costs[key].length)'));
+  assert.ok(scene.includes('influenceFlowLevel: this.entityProgression.passives.influenceFlow'));
+  assert.ok(scene.includes('deeperReservesLevel: this.entityProgression.passives.deeperReserves'));
   assert.ok(scene.includes("purchaseEntityUpgradeState(this.entityProgression, key, costs[key])"));
   assert.ok(entityScene.includes("U  ·  ENTITY UPGRADES"));
   assert.ok(entityScene.includes("upgradeLingeringEcho: Phaser.Input.Keyboard.KeyCodes.ONE"));
   assert.ok(entityScene.includes("private requestEntityUpgrade(key: EntityUpgradeKey): void"));
   assert.ok(entityScene.includes("resources.dreadEarned"));
+  assert.ok(entityScene.includes("buyInfluenceFlow"));
+  assert.ok(entityScene.includes("buyDeeperReserves"));
+  assert.ok(entityScene.includes("private requestEntityPassive(key: EntityPassiveKey): void"));
 });
 
 test("Entity gameplay thresholds use lifetime Dread while purchases spend the current Dread balance", async () => {
