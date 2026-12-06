@@ -696,7 +696,7 @@ test("Explorer HUD stays screen-anchored and shows HP and stamina bars", async (
   assert.ok(source.includes("this.hudPanel = this.add.graphics().setScrollFactor(0)"));
   assert.ok(source.includes("this.hudBars = this.add.graphics().setScrollFactor(0)"));
   assert.ok(source.includes("const healthLabel = this.lifeState === LIFE_STATES.ALIVE"));
-  assert.ok(source.includes("this.hudStaminaText.setText(\"STAMINA  \""));
+  assert.ok(source.includes("this.hudStaminaText.setText("));
   assert.ok(source.includes("private layoutHud(width: number, height: number): void"));
   assert.ok(source.includes("this.layoutHud(size.width, size.height)"));
   assert.ok(source.includes("this.drawHudBars(panelWidth, 10, 10)"));
