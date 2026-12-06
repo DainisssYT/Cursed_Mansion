@@ -106,3 +106,27 @@ test("the end-of-run restart key and clickable restart control remain wired", as
   assert.match(source, /RESTART  \[R\]/);
   assert.match(source, /restartButton\.on\("pointerdown", \(\) => this\.restartRun\(\)\)/);
 });
+
+test("the flashlight uses 144 angular samples in the live scene", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.match(source, /halfAngle \* 2,\s*144,\s*walls/);
+});
+
+test("only partial visibility sweeps include the emitter as their apex", () => {
+  const origin = { x: 10, y: 20 };
+  const cone = buildVisibilityPolygon(origin.x, origin.y, 100, -Math.PI / 6, Math.PI / 3, 144, []);
+  const ambient = buildVisibilityPolygon(origin.x, origin.y, 100, 0, Math.PI * 2, 96, []);
+
+  assert.deepEqual(cone[0], origin);
+  assert.notDeepEqual(ambient[0], origin);
+  assert.equal(ambient.length, 97);
+});
+
+test("wall corners beyond flashlight range do not add redundant rays", () => {
+  const wall = { left: 90, top: -50, right: 150, bottom: 50 };
+  const polygon = buildVisibilityPolygon(0, 0, 100, -Math.PI / 6, Math.PI / 3, 144, [wall]);
+
+  // 145 base ray directions plus the cone apex; the wall intersects the
+  // range circle, but all four corners lie outside it and add no extra rays.
+  assert.equal(polygon.length, 146);
+});
