@@ -1390,3 +1390,40 @@ test("Explorer snapshots receive temporary furniture warnings but Entity snapsho
   assert.equal("loot" in entity, false);
   assert.equal(entity.entityResources.hauntedFurnitureCooldownMsRemaining, 25_000);
 });
+
+
+test("Explorer team map records guest discoveries on the host and renders only the shared snapshot", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  const hostStart = source.indexOf("private updateHostRemotePlayers(time: number, delta: number): void");
+  const hostEnd = source.indexOf("private findLootById", hostStart);
+  const hostLoop = source.slice(hostStart, hostEnd);
+  const revealStart = source.indexOf("private revealCurrentRoom(): void");
+  const revealEnd = source.indexOf("private nearestLoot", revealStart);
+  const revealMethod = source.slice(revealStart, revealEnd);
+  const receiveStart = source.indexOf("private receiveNetworkSnapshot(snapshot:");
+  const receiveEnd = source.indexOf("private updateClientNetworkPlayers", receiveStart);
+  const receiveMethod = source.slice(receiveStart, receiveEnd);
+
+  assert.ok(hostLoop.includes("this.discoverRoomAtPosition(sprite.x, sprite.y)"));
+  assert.ok(source.includes("discoveredRooms: [...this.exploredRooms]"));
+  assert.ok(source.includes("this.discoverRoomAtPosition(this.player.x, this.player.y)"));
+  assert.ok(revealMethod.includes('if (this.networkMode === "client") return'));
+  assert.ok(receiveMethod.includes("snapshot.discoveredRooms"));
+  assert.ok(receiveMethod.includes("this.exploredRooms = new Set("));
+  assert.ok(receiveMethod.includes("if (this.mapOpen) this.refreshMap()"));
+});
+
+test("shared map discoveries are Explorer-only and reject invalid room indices on clients", async () => {
+  const [protocol, scene] = await Promise.all([
+    readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8")
+  ]);
+  assert.ok(protocol.includes('snapshot.discoveredRooms = Array.isArray(state.discoveredRooms)'));
+  assert.ok(protocol.includes('Number.isInteger(id)'));
+  const entitySnapshotBlock = protocol.slice(
+    protocol.indexOf("} else {", protocol.indexOf("export function createRoleFilteredSnapshot")),
+    protocol.indexOf("return snapshot", protocol.indexOf("export function createRoleFilteredSnapshot"))
+  );
+  assert.ok(!entitySnapshotBlock.includes("discoveredRooms"));
+  assert.ok(scene.includes("Number(id) < ROOMS.length"));
+});
