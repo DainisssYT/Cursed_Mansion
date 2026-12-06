@@ -4,9 +4,9 @@ A top-down 2D asymmetrical multiplayer horror game in development.
 
 ## Current state
 
-The first playable milestone is a solo Explorer training run. Explore six connected rooms, sneak or sprint, use the flashlight, collect valuables, return them to the van, buy the sealed-wing key, and secure both relics before the timer expires.
+The current playable milestone is a solo Explorer training run across a 12-room, 4×3 mansion floor. Explore nine front-wing rooms, sell valuables at the van, unlock the three-room sealed wing, and recover both relics before time expires. Wall-clipped flashlight vision, fog, room discovery, stamina, and restart are implemented.
 
-This is not yet the full multiplayer MVP. Online rooms, the playable Entity role, health/downing/reviving, Dread upgrades, and the full 12-room map are planned next.
+This is still a solo prototype rather than the multiplayer MVP. Online rooms, the playable Entity role, health/downing/reviving, and Dread/Influence progression remain future milestones.
 
 ## Run locally
 
@@ -16,7 +16,7 @@ Requires Node.js 22 or newer.
 2. Start the development server with npm run dev.
 3. Open the local URL printed by Vite.
 
-Create a production build with npm run build.
+Run regression tests with npm test. Create a production build with npm run build.
 
 ## Controls
 
