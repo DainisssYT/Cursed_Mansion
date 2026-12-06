@@ -20,7 +20,7 @@ The Entity has an overhead view of the layout, but not perfect vision of the Exp
 
 The current single-player Explorer training run uses a 12-room, 4×3 floor plan. Nine rooms form the front wing and three rooms make up the gated sealed wing. The run includes top-down movement, sneak/walk/sprint speeds, stamina, a pointer-aimed flashlight with wall-clipped visibility, fog, room discovery, collectible valuables, a van drop-off, a purchasable gate key, two relics and a round timer. The minimap follows the same data-driven room grid.
 
-The experimental first multiplayer slice adds four-letter PeerJS rooms and host-authoritative Explorer movement for up to three Explorers. It synchronizes movement and wall collisions only; pickups, selling, purchases, damage, revives, and the Entity role are not networked yet. Health/downing, the playable Entity role, Entity Dread/Influence, and creatures remain subsequent milestones.
+The experimental multiplayer slice adds four-letter PeerJS rooms for up to three Explorers. The host owns movement, wall collisions, item pickup/drop/ownership, van deposits and sales, gate-key purchases, team money, and round completion. All Explorers receive the shared loot and economy state. The HUD now shows HP and stamina bars in a screen-anchored panel; HP remains full until the planned damage/downing systems are added. The playable Entity role, revives, Entity Dread/Influence, and creatures remain subsequent milestones.
 
 ## Controls
 
