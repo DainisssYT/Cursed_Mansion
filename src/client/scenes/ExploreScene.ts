@@ -1124,6 +1124,226 @@ export class ExploreScene extends Phaser.Scene {
       .setVisible(remote.sprite.visible);
   }
 
+  private localExplorerId(): string {
+    return this.networkRoom?.localPlayer.id ?? "solo-host";
+  }
+
+  private findNearestDownedTeammate(
+    actorId: string,
+    x: number,
+    y: number
+  ): { id: string; distance: number } | null {
+    let nearest: { id: string; distance: number } | null = null;
+    const localId = this.localExplorerId();
+
+    if (localId !== actorId && this.lifeState === LIFE_STATES.DOWNED) {
+      const distance = Phaser.Math.Distance.Between(x, y, this.player.x, this.player.y);
+      if (distance <= BALANCE.explorer.reviveRange) nearest = { id: localId, distance };
+    }
+
+    for (const remote of this.remotePlayers.values()) {
+      if (remote.id === actorId || remote.lifeState !== LIFE_STATES.DOWNED) continue;
+      const distance = Phaser.Math.Distance.Between(x, y, remote.sprite.x, remote.sprite.y);
+      if (distance > BALANCE.explorer.reviveRange) continue;
+      if (!nearest || distance < nearest.distance) nearest = { id: remote.id, distance };
+    }
+    return nearest;
+  }
+
+  private findNearestInjuredTeammate(
+    actorId: string,
+    x: number,
+    y: number
+  ): { id: string; distance: number } | null {
+    let nearest: { id: string; distance: number } | null = null;
+    const localId = this.localExplorerId();
+
+    if (this.lifeState === LIFE_STATES.ALIVE && this.health < BALANCE.explorer.maxHealth) {
+      const distance = Phaser.Math.Distance.Between(x, y, this.player.x, this.player.y);
+      if (distance <= BALANCE.explorer.bandageRange) nearest = { id: localId, distance };
+    }
+
+    for (const remote of this.remotePlayers.values()) {
+      if (remote.lifeState !== LIFE_STATES.ALIVE || remote.health >= BALANCE.explorer.maxHealth) continue;
+      const distance = Phaser.Math.Distance.Between(x, y, remote.sprite.x, remote.sprite.y);
+      if (distance > BALANCE.explorer.bandageRange) continue;
+      if (!nearest || distance < nearest.distance) nearest = { id: remote.id, distance };
+    }
+    return nearest;
+  }
+
+  private actorMedicalInventory(actorId: string): { bandages: number; medkits: number } | null {
+    if (actorId === this.localExplorerId()) {
+      return { bandages: this.bandages, medkits: this.medkits };
+    }
+    const remote = this.remotePlayers.get(actorId);
+    return remote ? { bandages: remote.bandages, medkits: remote.medkits } : null;
+  }
+
+  private changeActorMedicalInventory(actorId: string, field: "bandages" | "medkits", delta: number): void {
+    if (actorId === this.localExplorerId()) {
+      this[field] = Math.max(0, this[field] + delta);
+      return;
+    }
+    const remote = this.remotePlayers.get(actorId);
+    if (remote) remote[field] = Math.max(0, remote[field] + delta);
+  }
+
+  private setHealthStateForPlayer(playerId: string, state: HealthState): void {
+    if (playerId === this.localExplorerId()) {
+      this.setLocalHealthState(state);
+      return;
+    }
+    const remote = this.remotePlayers.get(playerId);
+    if (remote) this.setRemoteHealthState(remote, state);
+  }
+
+  private healthStateForPlayer(playerId: string): HealthState | null {
+    if (playerId === this.localExplorerId()) return this.localHealthState();
+    const remote = this.remotePlayers.get(playerId);
+    return remote ? this.remoteHealthState(remote) : null;
+  }
+
+  private updateReviveChannel(
+    actorId: string,
+    actorX: number,
+    actorY: number,
+    held: boolean,
+    delta: number
+  ): void {
+    const actorState = this.healthStateForPlayer(actorId);
+    const inventory = this.actorMedicalInventory(actorId);
+    if (!held || !actorState || actorState.lifeState !== LIFE_STATES.ALIVE || !inventory || inventory.medkits <= 0) {
+      this.reviveChannels.delete(actorId);
+      return;
+    }
+
+    const target = this.findNearestDownedTeammate(actorId, actorX, actorY);
+    if (!target) {
+      this.reviveChannels.delete(actorId);
+      return;
+    }
+
+    let channel = this.reviveChannels.get(actorId);
+    if (!channel || channel.targetId !== target.id) {
+      channel = { targetId: target.id, progressMs: 0 };
+      this.reviveChannels.set(actorId, channel);
+    }
+    channel.progressMs += Math.max(0, delta);
+
+    if (channel.progressMs < BALANCE.explorer.reviveChannelMs) return;
+
+    const targetState = this.healthStateForPlayer(target.id);
+    const revived = targetState ? reviveHealthState(targetState, BALANCE.explorer) : null;
+    if (!revived) {
+      this.reviveChannels.delete(actorId);
+      return;
+    }
+
+    this.changeActorMedicalInventory(actorId, "medkits", -1);
+    this.setHealthStateForPlayer(target.id, revived);
+    this.reviveChannels.delete(actorId);
+    this.emitNoiseAt(actorX, actorY, 4);
+    const targetRemote = this.remotePlayers.get(target.id);
+    const targetName = target.id === this.localExplorerId()
+      ? "you"
+      : targetRemote?.displayName ?? "your teammate";
+    const actorRemote = this.remotePlayers.get(actorId);
+    const actorName = actorId === this.localExplorerId() ? "You" : actorRemote?.displayName ?? "A teammate";
+    this.showMessage(actorName + " revived " + targetName + "!", 2200);
+  }
+
+  private updateBandageChannel(
+    actorId: string,
+    actorX: number,
+    actorY: number,
+    held: boolean,
+    delta: number
+  ): void {
+    const actorState = this.healthStateForPlayer(actorId);
+    const inventory = this.actorMedicalInventory(actorId);
+    if (!held || !actorState || actorState.lifeState !== LIFE_STATES.ALIVE || !inventory || inventory.bandages <= 0) {
+      this.bandageChannels.delete(actorId);
+      return;
+    }
+
+    const target = this.findNearestInjuredTeammate(actorId, actorX, actorY);
+    if (!target) {
+      this.bandageChannels.delete(actorId);
+      return;
+    }
+
+    let channel = this.bandageChannels.get(actorId);
+    if (!channel || channel.targetId !== target.id) {
+      channel = { targetId: target.id, progressMs: 0 };
+      this.bandageChannels.set(actorId, channel);
+    }
+    channel.progressMs += Math.max(0, delta);
+    if (channel.progressMs < BALANCE.explorer.bandageChannelMs) return;
+
+    const targetState = this.healthStateForPlayer(target.id);
+    const healed = targetState
+      ? healHealthState(targetState, BALANCE.explorer.bandageHeal, BALANCE.explorer.maxHealth)
+      : null;
+    if (!healed || healed.healed <= 0) {
+      this.bandageChannels.delete(actorId);
+      return;
+    }
+
+    this.changeActorMedicalInventory(actorId, "bandages", -1);
+    this.setHealthStateForPlayer(target.id, healed.state);
+    this.bandageChannels.delete(actorId);
+    this.emitNoiseAt(actorX, actorY, 2);
+    this.showMessage("Bandage used. Restored " + Math.round(healed.healed) + " HP.", 1800);
+  }
+
+  private useMedkitOnSelf(): void {
+    if (this.lifeState !== LIFE_STATES.ALIVE || this.medkits <= 0) return;
+    const healed = healHealthState(this.localHealthState(), BALANCE.explorer.medkitHeal, BALANCE.explorer.maxHealth);
+    if (healed.healed <= 0) {
+      this.showMessage("You do not need a medkit right now.", 1400);
+      return;
+    }
+    this.medkits -= 1;
+    this.setLocalHealthState(healed.state);
+    this.emitInteractionNoise(2);
+    this.showMessage("Medkit used. Restored " + Math.round(healed.healed) + " HP.", 1800);
+  }
+
+  private useMedkitOnRemote(remote: NetworkRemotePlayer): void {
+    if (remote.lifeState !== LIFE_STATES.ALIVE || remote.medkits <= 0) return;
+    const healed = healHealthState(this.remoteHealthState(remote), BALANCE.explorer.medkitHeal, BALANCE.explorer.maxHealth);
+    if (healed.healed <= 0) return;
+    remote.medkits -= 1;
+    this.setRemoteHealthState(remote, healed.state);
+    this.emitNoiseAt(remote.sprite.x, remote.sprite.y, 2);
+    this.showMessage(remote.displayName + " used a medkit.", 1500);
+  }
+
+  private buyBandageAt(x: number, y: number, buyer?: NetworkRemotePlayer): void {
+    if (!this.isAtVanPosition(x, y)) return;
+    if (this.money < BALANCE.shop.bandagePrice) {
+      this.showMessage("A bandage costs $" + BALANCE.shop.bandagePrice + ".", 1500);
+      return;
+    }
+    this.money -= BALANCE.shop.bandagePrice;
+    if (buyer) buyer.bandages += 1;
+    else this.bandages += 1;
+    this.showMessage("Bandage purchased. Hold H for 2.5 seconds to heal 30 HP.", 1800);
+  }
+
+  private buyMedkitAt(x: number, y: number, buyer?: NetworkRemotePlayer): void {
+    if (!this.isAtVanPosition(x, y)) return;
+    if (this.money < BALANCE.shop.medkitPrice) {
+      this.showMessage("A medkit costs $" + BALANCE.shop.medkitPrice + ".", 1500);
+      return;
+    }
+    this.money -= BALANCE.shop.medkitPrice;
+    if (buyer) buyer.medkits += 1;
+    else this.medkits += 1;
+    this.showMessage("Medkit purchased. Hold R near a downed teammate to revive.", 1800);
+  }
+
   private interactForRemotePlayer(remote: NetworkRemotePlayer): void {
     const x = remote.sprite.x;
     const y = remote.sprite.y;
