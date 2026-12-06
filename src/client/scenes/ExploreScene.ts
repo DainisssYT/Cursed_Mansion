@@ -890,7 +890,7 @@ export class ExploreScene extends Phaser.Scene {
       }
     }
 
-    if (moving) {
+    if (moving && this.lifeState !== LIFE_STATES.RESPAWNING && this.stunMsRemaining <= 0) {
       const interval = sneaking ? BALANCE.audio.sneakStepMs : sprinting ? BALANCE.audio.sprintStepMs : BALANCE.audio.walkStepMs;
       if (time >= this.nextFootstepAt) {
         this.nextFootstepAt = time + interval;
@@ -920,9 +920,11 @@ export class ExploreScene extends Phaser.Scene {
       this.mapOpen = !this.mapOpen;
       this.refreshMap();
     }
-    if (!networkClient && Phaser.Input.Keyboard.JustDown(this.keys.interact)) this.interact();
-    if (!networkClient && Phaser.Input.Keyboard.JustDown(this.keys.drop)) this.dropCarried();
-    if (!networkClient && Phaser.Input.Keyboard.JustDown(this.keys.buy)) this.buyGateKey();
+    if (!networkClient && this.lifeState === LIFE_STATES.ALIVE) {
+      if (Phaser.Input.Keyboard.JustDown(this.keys.interact)) this.interact();
+      if (Phaser.Input.Keyboard.JustDown(this.keys.drop)) this.dropCarried();
+      if (Phaser.Input.Keyboard.JustDown(this.keys.buy)) this.buyGateKey();
+    }
   }
 
   private setupNetworkRoom(): void {
