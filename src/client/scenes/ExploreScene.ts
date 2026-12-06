@@ -8,6 +8,7 @@ import {
 } from "../../game/visibility.js";
 import { canSprint, updateStamina } from "../../game/stamina.js";
 import { restartSceneIfEnded } from "../../game/runLifecycle.js";
+import { getDropPosition } from "../../game/lootDrop.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
 
 const FOG_TEXTURE_KEY = "explorer-vision-fog";
@@ -889,24 +890,21 @@ export class ExploreScene extends Phaser.Scene {
     const item = this.carried;
     if (!item) return;
 
-    const dropDistance = 26;
-    let dropX = this.player.x + Math.cos(this.flashlightAngle) * dropDistance;
-    let dropY = this.player.y + Math.sin(this.flashlightAngle) * dropDistance;
-    if (this.isPointBlockedByWall(dropX, dropY, this.getVisionWallBounds())) {
-      dropX = this.player.x;
-      dropY = this.player.y;
-    }
-
-    item.x = dropX;
-    item.y = dropY;
+    // Drop at the Explorer's actual world position regardless of facing,
+    // nearby walls, or the direction the flashlight is pointing.
+    const dropPoint = getDropPosition(this.player.x, this.player.y);
+    item.x = dropPoint.x;
+    item.y = dropPoint.y;
     item.state = "world";
-    item.lightRevealed = false;
+    item.lightRevealed = true;
     item.sprite
-      .setPosition(dropX, dropY)
+      // Render just below the Explorer's feet so the item is visible while
+      // its interaction position remains exactly where it was dropped.
+      .setPosition(dropPoint.x, dropPoint.y + 22)
       .setScale(item.kind === "relic" ? 0.42 : 0.34)
-      .setDepth(25)
+      .setDepth(59)
       .setAlpha(0.95)
-      .setVisible(false);
+      .setVisible(true);
     this.carried = null;
     this.emitInteractionNoise(1.2);
     this.showMessage("Dropped: " + item.name + ".", 1500);
