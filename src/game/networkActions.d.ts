@@ -11,5 +11,4 @@ export function getPressedNetworkActions(
   buyMedkit: boolean;
   summonWisp: boolean;
   hauntFurniture: boolean;
-  hauntFurniture: boolean;
 };
