@@ -29,6 +29,8 @@ export interface InputKeys {
   buyLingeringEcho?: boolean;
   buyWispHaste?: boolean;
   buyHauntReach?: boolean;
+  buyInfluenceFlow?: boolean;
+  buyDeeperReserves?: boolean;
 }
 
 export interface NetworkInputMessage {

@@ -14,4 +14,6 @@ export function getPressedNetworkActions(
   buyLingeringEcho: boolean;
   buyWispHaste: boolean;
   buyHauntReach: boolean;
+  buyInfluenceFlow: boolean;
+  buyDeeperReserves: boolean;
 };
