@@ -97,6 +97,22 @@ export class EntityScene extends Phaser.Scene {
       return;
     }
 
+    // Entity clients may reuse this Phaser Scene for a later room. Never
+    // carry spendable Dread, owned match upgrades, or old signal markers forward.
+    this.snapshotSequence = 0;
+    this.influence = BALANCE.entity.startingInfluence;
+    this.influenceCap = BALANCE.entity.influenceCap;
+    this.dread = 0;
+    this.dreadEarned = 0;
+    this.upgrades = { lingeringEcho: false, wispHaste: false, hauntReach: false };
+    this.wispCooldownMsRemaining = 0;
+    this.hauntedFurnitureCooldownMsRemaining = 0;
+    this.noiseDots = [];
+    this.temporarySpots = [];
+    this.remainingMs = BALANCE.round.durationSeconds * 1000;
+    this.expeditionEnded = false;
+    this.upgradePanelOpen = false;
+
     this.roomCode = this.networkRoom.roomCode;
     this.add.rectangle(this.scale.width / 2, this.scale.height / 2, this.scale.width, this.scale.height, 0x101116);
 
