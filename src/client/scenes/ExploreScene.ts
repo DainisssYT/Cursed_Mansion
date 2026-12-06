@@ -10,6 +10,7 @@ import { canSprint, updateStamina } from "../../game/stamina.js";
 import { restartSceneIfEnded } from "../../game/runLifecycle.js";
 import { getDropPosition } from "../../game/lootDrop.js";
 import { getPressedNetworkActions } from "../../game/networkActions.js";
+import { getEchoPulseTarget } from "../../game/entitySignals.js";
 import { claimLoot, dropLoot, secureLoot } from "../../game/teamLoot.js";
 import type { PeerRoom } from "../../net/peerRoom.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
@@ -714,6 +715,7 @@ export class ExploreScene extends Phaser.Scene {
     if (!this.networkRoom || this.networkMode !== "host") return;
     const roster = this.networkRoom.getPlayers();
     const explorers = roster.filter((player) => player.role === "explorer");
+    if (!roster.some((player) => player.role === "entity")) this.entityInputKeys = {};
     const rosterIds = new Set(explorers.map((player) => player.id));
 
     explorers.forEach((player) => {
@@ -1057,9 +1059,7 @@ export class ExploreScene extends Phaser.Scene {
     if (this.entityInfluence < BALANCE.entity.echoPulseCost) return;
 
     const now = this.time.now;
-    const recentNoise = this.noiseEvents
-      .filter((event) => event.expiresAt > now)
-      .sort((a, b) => b.intensity - a.intensity || b.createdAt - a.createdAt)[0];
+    const recentNoise = getEchoPulseTarget(this.noiseEvents, now);
     if (!recentNoise) return;
 
     this.entityInfluence -= BALANCE.entity.echoPulseCost;
