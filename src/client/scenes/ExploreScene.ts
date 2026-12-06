@@ -28,6 +28,7 @@ interface LightPoint {
 
 interface LootObject extends LootDefinition {
   state: "world" | "carried" | "secured";
+  carrierId?: string;
   sprite: Phaser.GameObjects.Image;
   lightRevealed: boolean;
 }
@@ -52,6 +53,7 @@ interface NetworkRemotePlayer {
   targetX: number;
   targetY: number;
   nextNoiseAt: number;
+  carriedItemId?: string;
 }
 
 interface ExploreSceneData {
@@ -565,7 +567,10 @@ export class ExploreScene extends Phaser.Scene {
         left: this.keys.left.isDown || this.keys.arrowLeft.isDown,
         right: this.keys.right.isDown || this.keys.arrowRight.isDown,
         sneak: this.keys.sneak.isDown,
-        sprint: this.keys.sprint.isDown
+        sprint: this.keys.sprint.isDown,
+        interact: this.keys.interact.isDown,
+        drop: this.keys.drop.isDown,
+        buy: this.keys.buy.isDown
       });
       // The client never simulates its own position; it renders the host's
       // authoritative snapshots below.
@@ -724,6 +729,9 @@ export class ExploreScene extends Phaser.Scene {
     for (const remote of this.remotePlayers.values()) {
       const input = this.remotePlayerInputs.get(remote.id);
       const keys = input && time - input.updatedAt <= 350 ? input.keys : {};
+      const pressedInteract = keys.interact === true && remote.keys.interact !== true;
+      const pressedDrop = keys.drop === true && remote.keys.drop !== true;
+      const pressedBuy = keys.buy === true && remote.keys.buy !== true;
       remote.keys = keys;
 
       let dx = 0;
@@ -775,6 +783,110 @@ export class ExploreScene extends Phaser.Scene {
         });
         remote.nextNoiseAt = time + (sprinting ? 350 : 650);
       }
+
+      if (pressedInteract) this.interactForRemotePlayer(remote);
+      if (pressedDrop) this.dropForRemotePlayer(remote);
+      if (pressedBuy) this.buyGateKeyAt(sprite.x, sprite.y);
+      this.updateRemoteCarriedLootVisual(remote);
+    }
+  }
+
+  private findLootById(itemId: string | undefined): LootObject | null {
+    if (!itemId) return null;
+    return this.loot.find((item) => item.id === itemId) ?? null;
+  }
+
+  private nearestLootAt(x: number, y: number): LootObject | null {
+    let nearest: LootObject | null = null;
+    let nearestDistance = 56;
+    const walls = this.getVisionWallBounds();
+    for (const item of this.loot) {
+      if (item.state !== "world") continue;
+      const distance = Phaser.Math.Distance.Between(x, y, item.x, item.y);
+      if (distance >= nearestDistance || this.isPointBlockedByWalls(x, y, item.x, item.y, walls)) continue;
+      nearest = item;
+      nearestDistance = distance;
+    }
+    return nearest;
+  }
+
+  private updateRemoteCarriedLootVisual(remote: NetworkRemotePlayer): void {
+    const item = this.findLootById(remote.carriedItemId);
+    if (!item) return;
+    item.x = remote.sprite.x;
+    item.y = remote.sprite.y;
+    item.sprite
+      .setPosition(remote.sprite.x + 2, remote.sprite.y - 10)
+      .setScale(item.kind === "relic" ? 0.56 : 0.5)
+      .setDepth(62)
+      .setAlpha(1)
+      .setVisible(remote.sprite.visible);
+  }
+
+  private interactForRemotePlayer(remote: NetworkRemotePlayer): void {
+    const x = remote.sprite.x;
+    const y = remote.sprite.y;
+    const carried = this.findLootById(remote.carriedItemId);
+
+    if (this.isAtVanPosition(x, y) && carried) {
+      this.depositRemoteCarried(remote);
+      return;
+    }
+    if (carried) {
+      this.showMessage(remote.displayName + " is carrying an item. They need the van.", 1200);
+      return;
+    }
+
+    const item = this.nearestLootAt(x, y);
+    if (!item) return;
+
+    item.state = "carried";
+    item.carrierId = remote.id;
+    remote.carriedItemId = item.id;
+    this.emitNoiseAt(x, y, 2);
+    this.showMessage(remote.displayName + " picked up " + item.name + ".", 1200);
+  }
+
+  private dropForRemotePlayer(remote: NetworkRemotePlayer): void {
+    const item = this.findLootById(remote.carriedItemId);
+    if (!item) return;
+
+    const dropPoint = getDropPosition(remote.sprite.x, remote.sprite.y);
+    item.x = dropPoint.x;
+    item.y = dropPoint.y;
+    item.state = "world";
+    item.carrierId = undefined;
+    item.lightRevealed = true;
+    item.sprite
+      .setPosition(dropPoint.x, dropPoint.y + 22)
+      .setScale(item.kind === "relic" ? 0.42 : 0.34)
+      .setDepth(59)
+      .setAlpha(0.95)
+      .setVisible(true);
+    remote.carriedItemId = undefined;
+    this.emitNoiseAt(dropPoint.x, dropPoint.y, 1.2);
+    this.showMessage(remote.displayName + " dropped " + item.name + ".", 1200);
+  }
+
+  private depositRemoteCarried(remote: NetworkRemotePlayer): void {
+    const item = this.findLootById(remote.carriedItemId);
+    if (!item) {
+      remote.carriedItemId = undefined;
+      return;
+    }
+
+    item.state = "secured";
+    item.carrierId = undefined;
+    remote.carriedItemId = undefined;
+    if (item.kind === "valuable") {
+      this.money += item.value;
+      this.sound.play("coins", { volume: 0.35 });
+      this.showMessage(remote.displayName + " sold " + item.name + " for $" + item.value + ".", 1800);
+    } else {
+      this.sound.play("doorOpen", { volume: 0.25 });
+      this.showMessage(remote.displayName + " secured " + item.name + ".", 1800);
+      const secured = this.loot.filter((loot) => loot.kind === "relic" && loot.state === "secured").length;
+      if (secured >= BALANCE.round.relicsToSecure) this.finishRun(true);
     }
   }
 
