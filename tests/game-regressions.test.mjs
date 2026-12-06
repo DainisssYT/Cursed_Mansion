@@ -488,3 +488,48 @@ test("PeerJS broadcasts an Entity-specific snapshot without Explorer coordinates
   entity.close();
   host.close();
 });
+
+
+test("a dropped item at the van can be picked up again before van fallback messaging", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  const start = source.indexOf("private interact(): void");
+  const end = source.indexOf("private dropCarried(): void", start);
+  assert.ok(start >= 0 && end > start);
+  const method = source.slice(start, end);
+  const carriedDeposit = method.indexOf("if (atVan && this.carried)");
+  const nearestLoot = method.indexOf("const item = this.nearestLoot()");
+  const vanFallback = method.indexOf("if (atVan)", nearestLoot);
+  assert.ok(carriedDeposit >= 0);
+  assert.ok(nearestLoot > carriedDeposit);
+  assert.ok(vanFallback > nearestLoot);
+  assert.ok(method.includes("if (!item)"));
+});
+
+test("the menu registers online create/join actions and the lobby is a Phaser scene", async () => {
+  const [menu, main, lobby] = await Promise.all([
+    readFile(new URL("../src/client/scenes/MenuScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/main.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/NetworkLobbyScene.ts", import.meta.url), "utf8")
+  ]);
+
+  assert.ok(menu.includes('"CREATE ONLINE ROOM"'));
+  assert.ok(menu.includes('"JOIN ONLINE ROOM"'));
+  assert.ok(menu.includes('this.startNetworkLobby("host")'));
+  assert.ok(menu.includes('this.startNetworkLobby("join")'));
+  assert.ok(main.includes("import { NetworkLobbyScene }"));
+  assert.ok(main.includes("scene: [MenuScene, NetworkLobbyScene, ExploreScene]"));
+  assert.ok(lobby.includes('super("NetworkLobbyScene")'));
+  assert.ok(lobby.includes("PeerRoom.createHost"));
+  assert.ok(lobby.includes("PeerRoom.join"));
+});
+
+test("online Explorer movement sends inputs only and host publishes 15 Hz snapshots", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("this.networkRoom!.sendInput({"));
+  assert.ok(source.includes("this.player.setVelocity(0, 0)"));
+  assert.ok(source.includes("private updateHostRemotePlayers(time: number, delta: number): void"));
+  assert.ok(source.includes("private broadcastNetworkSnapshot(time: number): void"));
+  assert.ok(source.includes("this.nextNetworkSnapshotAt = time + 1000 / 15"));
+  assert.ok(source.includes("this.networkRoom.broadcastSnapshot({"));
+  assert.ok(source.includes("if (this.networkMode !== \"client\")"));
+});
