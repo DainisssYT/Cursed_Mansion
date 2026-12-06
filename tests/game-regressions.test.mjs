@@ -1017,3 +1017,108 @@ test("Wisp stun time is tracked and reduced by the shared health timer", () => {
   });
   assert.equal(tick.state.stunMsRemaining, 1_750);
 });
+
+
+test("medical input keys are versioned, strict and available to Explorer clients", () => {
+  const input = createInputMessage(22, {
+    revive: true,
+    bandage: true,
+    medkit: true,
+    buyBandage: true,
+    buyMedkit: true
+  });
+  assert.equal(isValidInputMessage(input), true);
+  assert.equal(input.keys.revive, true);
+  assert.equal(input.keys.bandage, true);
+  assert.equal(input.keys.medkit, true);
+  assert.equal(input.keys.buyBandage, true);
+  assert.equal(input.keys.buyMedkit, true);
+  assert.equal(isValidInputMessage({ ...input, targetId: "forged-player" }), false);
+});
+
+test("Explorer snapshots include health timers and personal medical inventory, Entity snapshots omit them", () => {
+  const state = {
+    sequence: 50,
+    serverTime: 123_000,
+    remainingMs: 200_000,
+    rooms: [],
+    players: [{
+      id: "explorer-a",
+      name: "Explorer A",
+      x: 120,
+      y: 180,
+      health: 0,
+      lifeState: "downed",
+      downedMsRemaining: 25_000,
+      respawnMsRemaining: 0,
+      protectionMsRemaining: 0,
+      stunMsRemaining: 0,
+      bandages: 2,
+      medkits: 1,
+      stamina: 42,
+      status: "DOWNED",
+      carryingId: undefined
+    }],
+    noiseDots: [],
+    loot: [],
+    teamMoney: 75,
+    gateUnlocked: false,
+    gameEnded: false
+  };
+
+  const explorer = createRoleFilteredSnapshot(state, ROLES.EXPLORER);
+  assert.equal(explorer.players[0].lifeState, "downed");
+  assert.equal(explorer.players[0].downedMsRemaining, 25_000);
+  assert.equal(explorer.players[0].bandages, 2);
+  assert.equal(explorer.players[0].medkits, 1);
+
+  const entity = createRoleFilteredSnapshot(state, ROLES.ENTITY);
+  assert.equal("players" in entity, false);
+  assert.equal("loot" in entity, false);
+  assert.equal("teamMoney" in entity, false);
+  assert.equal("bandages" in entity, false);
+  assert.equal("medkits" in entity, false);
+  assert.equal("lifeState" in entity, false);
+});
+
+test("host handles remote downing, revive channels, bandages and medical purchases", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("this.updateRemoteHealth(remote, delta)"));
+  assert.ok(source.includes("BALANCE.explorer.downedCrawlSpeed"));
+  assert.ok(source.includes("this.updateReviveChannel(remote.id, sprite.x, sprite.y, keys.revive === true, delta, moving)"));
+  assert.ok(source.includes("this.updateBandageChannel(remote.id, sprite.x, sprite.y, keys.bandage === true, delta, moving)"));
+  assert.ok(source.includes("this.useMedkitByActor(remote.id, sprite.x, sprite.y)"));
+  assert.ok(source.includes("this.buyBandageAt(sprite.x, sprite.y, remote)"));
+  assert.ok(source.includes("this.buyMedkitAt(sprite.x, sprite.y, remote)"));
+  assert.ok(source.includes("this.cancelMedicalChannelsForPlayer(remote.id)"));
+});
+
+test("revive and bandage channels require stationary, unstunned actors and visible in-range targets", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("if (!held || moving || !actorState"));
+  assert.ok(source.includes("actorState.stunMsRemaining > 0"));
+  assert.ok(source.includes("BALANCE.explorer.reviveRange"));
+  assert.ok(source.includes("BALANCE.explorer.bandageRange"));
+  assert.ok(source.includes("isPointBlockedByWalls(x, y, remote.sprite.x, remote.sprite.y"));
+});
+
+test("van healing, respawn and revive protection are integrated into the host simulation", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("private updateLocalHealth(delta: number): void"));
+  assert.ok(source.includes("private updateRemoteHealth(remote: NetworkRemotePlayer, delta: number): void"));
+  assert.ok(source.includes("BALANCE.explorer.vanHealPerSecond * delta / 1000"));
+  assert.ok(source.includes("this.player.setPosition(this.vanX, this.vanY + 8)"));
+  assert.ok(source.includes("this.emitNoiseAt(actorX, actorY, 4)"));
+  assert.ok(source.includes("reviveProtectionMs"));
+});
+
+test("Explorer HUD and prompts show medical inventory, downed timers, and revive/shop keys", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes('"\\nMEDICAL  " + this.bandages + " BANDAGE'));
+  assert.ok(source.includes('"DOWNED  " + Math.ceil(this.downedMsRemaining / 1000) + "s"'));
+  assert.ok(source.includes('"RESPAWN  " + Math.ceil(this.respawnMsRemaining / 1000) + "s"'));
+  assert.ok(source.includes("hold R with a medkit to revive"));
+  assert.ok(source.includes("H bandage"));
+  assert.ok(source.includes("J medkit"));
+  assert.ok(source.includes('"  ·  1 bandage $" + BALANCE.shop.bandagePrice'));
+});
