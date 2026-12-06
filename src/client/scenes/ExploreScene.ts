@@ -83,8 +83,8 @@ export class ExploreScene extends Phaser.Scene {
     this.player.setScale(2.4);
     this.player.setDepth(60);
     this.player.setCollideWorldBounds(true);
-    this.player.body.setSize(10, 11);
-    this.player.body.setOffset(3, 3);
+    this.player.body!.setSize(10, 11);
+    this.player.body!.setOffset(3, 3);
     this.physics.add.collider(this.player, this.walls);
 
     this.cameras.main.setBounds(0, 0, this.worldWidth, this.worldHeight);
@@ -394,7 +394,7 @@ export class ExploreScene extends Phaser.Scene {
     this.flashlightGraphic.clear();
     if (!this.flashlightOn) return;
 
-    const pointer = this.input.activePointer.positionToCamera(this.cameras.main);
+    const pointer = this.cameras.main.getWorldPoint(this.input.activePointer.x, this.input.activePointer.y);
     const angle = Phaser.Math.Angle.Between(this.player.x, this.player.y, pointer.x, pointer.y);
     const halfAngle = Phaser.Math.DegToRad(BALANCE.explorer.flashlightAngleDegrees / 2);
     const range = BALANCE.explorer.flashlightRange;
