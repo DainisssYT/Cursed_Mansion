@@ -1181,6 +1181,7 @@ test("Entity Wisp summon request is an edge-triggered Entity-only input", async 
   assert.ok(scene.includes("if (pressed.summonWisp) this.activateEntityWisp()"));
   assert.ok(scene.includes("this.entityDread < BALANCE.entity.wispUnlockDread"));
   assert.ok(scene.includes("this.entityInfluence < BALANCE.entity.wispInfluenceCost"));
+  assert.ok(scene.includes("if (this.ended || this.networkMode !== \"host\" || !this.networkRoom) return;"));
   assert.ok(entity.includes("summonWisp: this.keys.summon.isDown"));
   assert.ok(entity.includes("private requestSummonWisp(): void"));
   assert.ok(entity.includes("Q  ·  SUMMON WISP"));
