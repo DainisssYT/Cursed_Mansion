@@ -40,6 +40,7 @@ export class PeerRoom {
 
   static join(options: PeerRoomOptions & { roomCode: string }): Promise<PeerRoom>;
 
+  setCallbacks(callbacks?: PeerRoomCallbacks): void;
   getPlayers(): PeerRoomPlayer[];
   sendInput(keys: InputKeys): boolean;
   broadcastSnapshot(state: Record<string, unknown>): number;
