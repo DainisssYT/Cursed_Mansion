@@ -1,0 +1,151 @@
+export const NETWORK_PROTOCOL_VERSION = 1;
+export const ROOM_CODE_LENGTH = 4;
+export const MAX_EXPLORERS = 3;
+export const ROLES = Object.freeze({
+  EXPLORER: "explorer",
+  ENTITY: "entity"
+});
+
+const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+const INPUT_KEYS = Object.freeze([
+  "up", "down", "left", "right", "sneak", "sprint", "interact", "drop",
+  "flashlight", "map", "buy"
+]);
+
+export function normalizeRoomCode(value) {
+  if (typeof value !== "string") return null;
+  const code = value.trim().toUpperCase();
+  if (code.length !== ROOM_CODE_LENGTH) return null;
+  if ([...code].some((letter) => !ROOM_ALPHABET.includes(letter))) return null;
+  return code;
+}
+
+export function generateRoomCode(random = Math.random) {
+  return Array.from({ length: ROOM_CODE_LENGTH }, () => {
+    const sample = Number(random());
+    const safeSample = Number.isFinite(sample) ? Math.min(0.999999999, Math.max(0, sample)) : 0;
+    return ROOM_ALPHABET[Math.floor(safeSample * ROOM_ALPHABET.length)];
+  }).join("");
+}
+
+export function roomPeerId(roomCode) {
+  const code = normalizeRoomCode(roomCode);
+  return code ? "mansion-" + code.toLowerCase() : null;
+}
+
+function isRole(role) {
+  return role === ROLES.EXPLORER || role === ROLES.ENTITY;
+}
+
+function safeDisplayName(value) {
+  if (typeof value !== "string") return "Explorer";
+  const name = value.replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, 20);
+  return name || "Explorer";
+}
+
+export function createJoinMessage(role, displayName) {
+  if (!isRole(role)) return null;
+  return {
+    version: NETWORK_PROTOCOL_VERSION,
+    type: "join",
+    role,
+    displayName: safeDisplayName(displayName)
+  };
+}
+
+export function createInputMessage(sequence, keys = {}) {
+  if (!Number.isSafeInteger(sequence) || sequence < 0) return null;
+  const safeKeys = {};
+  for (const key of INPUT_KEYS) safeKeys[key] = keys[key] === true;
+  return {
+    version: NETWORK_PROTOCOL_VERSION,
+    type: "input",
+    sequence,
+    keys: safeKeys
+  };
+}
+
+export function isValidInputMessage(message) {
+  if (!message || typeof message !== "object" || Array.isArray(message)) return false;
+  if (message.version !== NETWORK_PROTOCOL_VERSION || message.type !== "input") return false;
+  if (!Number.isSafeInteger(message.sequence) || message.sequence < 0) return false;
+  if (!message.keys || typeof message.keys !== "object" || Array.isArray(message.keys)) return false;
+
+  const messageKeys = Object.keys(message.keys);
+  if (messageKeys.some((key) => !INPUT_KEYS.includes(key))) return false;
+  return INPUT_KEYS.every((key) => typeof message.keys[key] === "boolean");
+}
+
+export function isValidJoinMessage(message) {
+  return Boolean(
+    message &&
+    typeof message === "object" &&
+    !Array.isArray(message) &&
+    message.version === NETWORK_PROTOCOL_VERSION &&
+    message.type === "join" &&
+    isRole(message.role) &&
+    typeof message.displayName === "string" &&
+    message.displayName.length > 0 &&
+    message.displayName.length <= 20
+  );
+}
+
+// Host-side seat assignment. The host must call this before accepting a
+// connection and store the returned role; clients never assign their own ID.
+export function assignAvailableRole(players, requestedRole) {
+  if (!isRole(requestedRole)) return null;
+  const list = Array.isArray(players) ? players : [];
+  const entityCount = list.filter((player) => player?.role === ROLES.ENTITY).length;
+  const explorerCount = list.filter((player) => player?.role === ROLES.EXPLORER).length;
+
+  if (requestedRole === ROLES.ENTITY) return entityCount === 0 ? ROLES.ENTITY : null;
+  return explorerCount < MAX_EXPLORERS ? ROLES.EXPLORER : null;
+}
+
+function pick(record, fields) {
+  if (!record || typeof record !== "object") return null;
+  const output = {};
+  for (const field of fields) {
+    const value = record[field];
+    if (value !== undefined && value !== null &&
+      (typeof value === "string" || typeof value === "boolean" || Number.isFinite(value))) {
+      output[field] = value;
+    }
+  }
+  return output;
+}
+
+function pickList(records, fields) {
+  if (!Array.isArray(records)) return [];
+  return records.map((record) => pick(record, fields)).filter(Boolean);
+}
+
+// Build snapshots from allowlisted fields only. In particular, the Entity
+// snapshot has no players array, player coordinates, inventory, or health.
+export function createRoleFilteredSnapshot(state, viewerRole) {
+  if (!state || typeof state !== "object" || !isRole(viewerRole)) return null;
+
+  const snapshot = {
+    version: NETWORK_PROTOCOL_VERSION,
+    type: "snapshot",
+    sequence: Number.isSafeInteger(state.sequence) && state.sequence >= 0 ? state.sequence : 0,
+    serverTime: Number.isFinite(state.serverTime) ? state.serverTime : 0,
+    remainingMs: Number.isFinite(state.remainingMs) ? Math.max(0, state.remainingMs) : 0,
+    rooms: pickList(state.rooms, ["id", "name", "row", "column", "wing"]),
+    noiseDots: pickList(state.noiseDots, ["id", "x", "y", "intensity", "expiresAt"])
+  };
+
+  if (viewerRole === ROLES.EXPLORER) {
+    snapshot.players = pickList(state.players, ["id", "name", "x", "y", "health", "status"]);
+    snapshot.loot = pickList(state.loot, ["id", "x", "y", "kind", "state"]);
+    snapshot.discoveredRooms = Array.isArray(state.discoveredRooms)
+      ? state.discoveredRooms.filter((id) => typeof id === "string" || Number.isInteger(id))
+      : [];
+    snapshot.visibleThreats = pickList(state.visibleThreats, ["id", "kind", "x", "y", "state"]);
+  } else {
+    snapshot.temporarySpots = pickList(state.temporarySpots, ["id", "x", "y", "expiresAt"]);
+    snapshot.entityResources = pick(state.entityResources, ["influence", "influenceCap", "dread"]);
+  }
+
+  return snapshot;
+}
