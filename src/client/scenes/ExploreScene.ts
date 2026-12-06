@@ -1,5 +1,12 @@
 import Phaser from "phaser";
 import { BALANCE, LOOT, ROOMS, type LootDefinition } from "../../data/gameData";
+import { roomIndexAtPosition } from "../../game/worldLayout.js";
+import {
+  buildVisibilityPolygon as buildOccludedVisibilityPolygon,
+  castRayToWall,
+  isPointBlockedByWalls
+} from "../../game/visibility.js";
+import { withReadableTextPadding } from "../ui/textStyle.js";
 
 const FOG_TEXTURE_KEY = "explorer-vision-fog";
 
@@ -65,8 +72,25 @@ export class ExploreScene extends Phaser.Scene {
   private readonly worldWidth = BALANCE.world.columns * BALANCE.world.roomWidth;
   private readonly worldHeight = BALANCE.world.rows * BALANCE.world.roomHeight + BALANCE.world.outsideHeight;
 
+  private get vanX(): number {
+    return BALANCE.world.roomWidth * 1.5;
+  }
+
+  private get vanY(): number {
+    return BALANCE.world.rows * BALANCE.world.roomHeight + BALANCE.world.outsideHeight / 2;
+  }
+
   constructor() {
     super("ExploreScene");
+  }
+
+  private addReadableText(
+    x: number,
+    y: number,
+    text: string,
+    style: Phaser.Types.GameObjects.Text.TextStyle
+  ): Phaser.GameObjects.Text {
+    return this.add.text(x, y, text, withReadableTextPadding(style));
   }
 
   preload(): void {
@@ -99,7 +123,7 @@ export class ExploreScene extends Phaser.Scene {
     this.drawEnvironment();
     this.createLoot();
 
-    this.player = this.physics.add.sprite(630, 690, "characters", 0);
+    this.player = this.physics.add.sprite(this.vanX, this.vanY + 8, "characters", 0);
     this.player.setScale(2.4);
     this.player.setDepth(60);
     this.player.setCollideWorldBounds(true);
@@ -151,7 +175,7 @@ export class ExploreScene extends Phaser.Scene {
     this.updateFlashlight();
     this.redrawFog(0);
 
-    this.hud = this.add.text(18, 14, "", {
+    this.hud = this.addReadableText(18, 14, "", {
       fontFamily: "Arial, sans-serif",
       fontSize: "15px",
       color: "#f0e2c9",
@@ -160,7 +184,7 @@ export class ExploreScene extends Phaser.Scene {
       lineSpacing: 5
     }).setScrollFactor(0).setDepth(500);
 
-    this.prompt = this.add.text(this.scale.width / 2, this.scale.height - 44, "", {
+    this.prompt = this.addReadableText(this.scale.width / 2, this.scale.height - 44, "", {
       fontFamily: "Arial, sans-serif",
       fontSize: "14px",
       color: "#fff0d6",
@@ -168,7 +192,7 @@ export class ExploreScene extends Phaser.Scene {
       padding: { x: 12, y: 8 }
     }).setOrigin(0.5).setScrollFactor(0).setDepth(510);
 
-    this.message = this.add.text(this.scale.width / 2, this.scale.height * 0.23, "", {
+    this.message = this.addReadableText(this.scale.width / 2, this.scale.height * 0.23, "", {
       fontFamily: "Georgia, serif",
       fontSize: "20px",
       color: "#f2d9a8",
@@ -178,7 +202,7 @@ export class ExploreScene extends Phaser.Scene {
     }).setOrigin(0.5).setScrollFactor(0).setDepth(520).setVisible(false);
 
     this.mapGraphic = this.add.graphics().setScrollFactor(0).setDepth(505);
-    this.mapLabel = this.add.text(this.scale.width - 210, 18, "TEAM MAP  [M]", {
+    this.mapLabel = this.addReadableText(this.scale.width - 190, 18, "TEAM MAP  [M]", {
       fontFamily: "Arial, sans-serif",
       fontSize: "10px",
       color: "#d7c6a9",
@@ -189,7 +213,7 @@ export class ExploreScene extends Phaser.Scene {
     this.scale.on("resize", (size: Phaser.Structs.Size) => {
       this.prompt.setPosition(size.width / 2, size.height - 44);
       this.message.setPosition(size.width / 2, size.height * 0.23);
-      this.mapLabel.setPosition(size.width - 210, 18);
+      this.mapLabel.setPosition(size.width - 190, 18);
     });
 
     this.revealCurrentRoom();
@@ -223,21 +247,45 @@ export class ExploreScene extends Phaser.Scene {
     const roomH = BALANCE.world.roomHeight;
     const wall = BALANCE.world.wallThickness;
     const door = BALANCE.world.doorWidth;
+    const floorHeight = BALANCE.world.rows * roomH;
+    const entranceHalfWidth = 110;
 
-    this.add.rectangle(this.worldWidth / 2, this.worldHeight / 2, this.worldWidth, this.worldHeight, 0x111217).setDepth(-10);
+    this.add.rectangle(
+      this.worldWidth / 2,
+      this.worldHeight / 2,
+      this.worldWidth,
+      this.worldHeight,
+      0x111217
+    ).setDepth(-10);
 
     ROOMS.forEach((room, index) => {
       const x = room.column * roomW;
       const y = room.row * roomH;
-      this.add.rectangle(x + roomW / 2, y + roomH / 2, roomW - wall, roomH - wall, index % 2 === 0 ? 0x38302b : 0x342d2a).setDepth(0);
+      this.add.rectangle(
+        x + roomW / 2,
+        y + roomH / 2,
+        roomW - wall,
+        roomH - wall,
+        index % 2 === 0 ? 0x38302b : 0x342d2a
+      ).setDepth(0);
+
       for (let plank = 0; plank < 10; plank += 1) {
         const lineY = y + 34 + plank * 25;
-        this.add.line(0, lineY, x + wall, lineY, x + roomW - wall, lineY, 0x78604a, 0.16).setOrigin(0).setDepth(1);
+        this.add.line(0, lineY, x + wall, lineY, x + roomW - wall, lineY, 0x78604a, 0.16)
+          .setOrigin(0)
+          .setDepth(1);
       }
-      this.add.rectangle(x + roomW / 2, y + roomH / 2 + 5, 142, 92, index % 2 === 0 ? 0x524038 : 0x4a3c35, 0.84)
-        .setStrokeStyle(3, 0x9a7956, 0.45)
-        .setDepth(2);
-      this.add.text(x + 32, y + 28, room.name.toUpperCase(), {
+
+      this.add.rectangle(
+        x + roomW / 2,
+        y + roomH / 2 + 5,
+        142,
+        92,
+        index % 2 === 0 ? 0x524038 : 0x4a3c35,
+        0.84
+      ).setStrokeStyle(3, 0x9a7956, 0.45).setDepth(2);
+
+      this.addReadableText(x + 32, y + 28, room.name.toUpperCase(), {
         fontFamily: "Georgia, serif",
         fontSize: "11px",
         color: "#b6a48c",
@@ -247,74 +295,119 @@ export class ExploreScene extends Phaser.Scene {
       this.drawFurniture(x, y, index);
     });
 
-    // Exterior walls.
+    // Exterior shell. The opening at the bottom aligns with the van.
     this.addWall(0, 0, this.worldWidth, wall);
-    this.addWall(0, 0, wall, this.worldHeight - BALANCE.world.outsideHeight);
-    this.addWall(this.worldWidth - wall, 0, wall, this.worldHeight - BALANCE.world.outsideHeight);
-    this.addWall(0, roomH * 2, roomW + 110, wall);
-    this.addWall(roomW * 2 - 110, roomH * 2, roomW + 110, wall);
+    this.addWall(0, 0, wall, floorHeight);
+    this.addWall(this.worldWidth - wall, 0, wall, floorHeight);
+    this.addWall(0, floorHeight, this.vanX - entranceHalfWidth, wall);
+    this.addWall(
+      this.vanX + entranceHalfWidth,
+      floorHeight,
+      this.worldWidth - (this.vanX + entranceHalfWidth),
+      wall
+    );
 
-    // Open passages between the front-wing rooms.
+    // Vertical partitions between columns. The final partition is the iron
+    // gate that separates the three-room sealed wing from the front wing.
     for (let row = 0; row < BALANCE.world.rows; row += 1) {
-      const y = row * roomH;
-      this.addWall(roomW, y, wall, (roomH - door) / 2);
-      this.addWall(roomW, y + (roomH + door) / 2, wall, (roomH - door) / 2);
+      const roomY = row * roomH;
+      for (let boundaryColumn = 1; boundaryColumn < BALANCE.world.columns; boundaryColumn += 1) {
+        const boundaryX = boundaryColumn * roomW;
+        this.addWall(boundaryX, roomY, wall, (roomH - door) / 2);
+        this.addWall(
+          boundaryX,
+          roomY + (roomH + door) / 2,
+          wall,
+          (roomH - door) / 2
+        );
+
+        if (boundaryColumn === BALANCE.world.columns - 1) {
+          const gateY = roomY + (roomH - door) / 2;
+          const gate = this.add.rectangle(
+            boundaryX + wall / 2,
+            gateY + door / 2,
+            wall,
+            door,
+            0x765d43
+          ).setStrokeStyle(3, 0xc0a276).setDepth(5);
+          this.physics.add.existing(gate, true);
+          this.walls.add(gate);
+          this.gateParts.push(gate);
+          this.add.rectangle(boundaryX + wall / 2, gateY + 8, wall + 8, 8, 0xc4a16d).setDepth(6);
+          this.add.rectangle(
+            boundaryX + wall / 2,
+            gateY + door - 8,
+            wall + 8,
+            8,
+            0xc4a16d
+          ).setDepth(6);
+        }
+      }
     }
 
-    // The sealed wing has a gate in each passage. One purchase opens both doors.
-    for (let row = 0; row < BALANCE.world.rows; row += 1) {
-      const y = row * roomH + (roomH - door) / 2;
-      this.addWall(roomW * 2, row * roomH, wall, (roomH - door) / 2);
-      this.addWall(roomW * 2, row * roomH + (roomH + door) / 2, wall, (roomH - door) / 2);
-      const gate = this.add.rectangle(roomW * 2 + wall / 2, y + door / 2, wall, door, 0x765d43)
-        .setStrokeStyle(3, 0xc0a276)
-        .setDepth(5);
-      this.physics.add.existing(gate, true);
-      this.walls.add(gate);
-      this.gateParts.push(gate);
-      this.add.rectangle(roomW * 2 + wall / 2, y + 8, wall + 8, 8, 0xc4a16d).setDepth(6);
-      this.add.rectangle(roomW * 2 + wall / 2, y + door - 8, wall + 8, 8, 0xc4a16d).setDepth(6);
-    }
-
-    // Room-to-room passages between the upper and lower floors.
-    for (let column = 0; column < BALANCE.world.columns; column += 1) {
-      const x = column * roomW;
-      this.addWall(x, roomH, (roomW - door) / 2, wall);
-      this.addWall(x + (roomW + door) / 2, roomH, (roomW - door) / 2, wall);
+    // Horizontal partitions between rows, with a doorway in every room.
+    for (let boundaryRow = 1; boundaryRow < BALANCE.world.rows; boundaryRow += 1) {
+      const boundaryY = boundaryRow * roomH;
+      for (let column = 0; column < BALANCE.world.columns; column += 1) {
+        const roomX = column * roomW;
+        this.addWall(roomX, boundaryY, (roomW - door) / 2, wall);
+        this.addWall(
+          roomX + (roomW + door) / 2,
+          boundaryY,
+          (roomW - door) / 2,
+          wall
+        );
+      }
     }
 
     const doorGraphics = this.add.graphics().setDepth(7);
     doorGraphics.lineStyle(4, 0x947451, 0.9);
-    for (let row = 0; row < 2; row += 1) {
+    for (let row = 0; row < BALANCE.world.rows; row += 1) {
       const y = row * roomH + roomH / 2;
-      doorGraphics.strokeRect(roomW - 8, y - door / 2, 30, door);
-      doorGraphics.strokeRect(roomW * 2 - 8, y - door / 2, 30, door);
+      for (let boundaryColumn = 1; boundaryColumn < BALANCE.world.columns; boundaryColumn += 1) {
+        doorGraphics.strokeRect(
+          boundaryColumn * roomW - wall / 2,
+          y - door / 2,
+          wall,
+          door
+        );
+      }
     }
-    for (let col = 0; col < 3; col += 1) {
-      const x = col * roomW + roomW / 2;
-      doorGraphics.strokeRect(x - door / 2, roomH - 8, door, 30);
+    for (let boundaryRow = 1; boundaryRow < BALANCE.world.rows; boundaryRow += 1) {
+      const y = boundaryRow * roomH;
+      for (let column = 0; column < BALANCE.world.columns; column += 1) {
+        doorGraphics.strokeRect(
+          column * roomW + (roomW - door) / 2,
+          y - wall / 2,
+          door,
+          wall
+        );
+      }
     }
-    doorGraphics.strokeRect(roomW + roomW / 2 - door / 2, roomH * 2 - 8, door, 30);
 
-    this.add.rectangle(630, 682, 280, 110, 0x25262b).setStrokeStyle(2, 0x504b4c).setDepth(1);
+    // The safe van sits outside the central entrance and remains the extraction
+    // and purchasing point as the room grid grows.
+    this.add.rectangle(this.vanX, this.vanY, 280, 110, 0x25262b)
+      .setStrokeStyle(2, 0x504b4c)
+      .setDepth(1);
     const van = this.add.graphics().setDepth(8);
     van.fillStyle(0x8a8e8d, 1);
-    van.fillRoundedRect(548, 642, 164, 64, 10);
+    van.fillRoundedRect(this.vanX - 82, this.vanY - 40, 164, 64, 10);
     van.fillStyle(0x404b52, 1);
-    van.fillRoundedRect(572, 650, 54, 29, 4);
-    van.fillRoundedRect(634, 650, 61, 29, 4);
+    van.fillRoundedRect(this.vanX - 58, this.vanY - 32, 54, 29, 4);
+    van.fillRoundedRect(this.vanX + 4, this.vanY - 32, 61, 29, 4);
     van.fillStyle(0x1a1b20, 1);
-    van.fillCircle(579, 704, 13);
-    van.fillCircle(681, 704, 13);
+    van.fillCircle(this.vanX - 51, this.vanY + 22, 13);
+    van.fillCircle(this.vanX + 51, this.vanY + 22, 13);
     van.fillStyle(0xd0b77f, 1);
-    van.fillRect(548, 685, 164, 6);
-    this.add.text(630, 730, "THE VAN  ·  SAFE ZONE", {
+    van.fillRect(this.vanX - 82, this.vanY + 3, 164, 6);
+    this.addReadableText(this.vanX, this.vanY + 48, "THE VAN  ·  SAFE ZONE", {
       fontFamily: "Arial, sans-serif",
       fontSize: "11px",
       color: "#d2c1a6",
       letterSpacing: 2
     }).setOrigin(0.5).setDepth(8);
-    this.add.text(630, 626, "ENTRANCE", {
+    this.addReadableText(this.vanX, floorHeight - 24, "ENTRANCE", {
       fontFamily: "Arial, sans-serif",
       fontSize: "9px",
       color: "#bba98b",
@@ -484,35 +577,7 @@ export class ExploreScene extends Phaser.Scene {
     wall: WallBounds,
     maxDistance: number
   ): number {
-    // Slab intersection for a ray against an axis-aligned wall rectangle.
-    // Start the interval at zero so a light source that is ever placed inside
-    // a blocker cannot illuminate through it.
-    let entryDistance = 0;
-    let exitDistance = maxDistance;
-    const parallelEpsilon = 0.000001;
-
-    if (Math.abs(directionX) < parallelEpsilon) {
-      if (originX < wall.left || originX > wall.right) return maxDistance;
-    } else {
-      const firstX = (wall.left - originX) / directionX;
-      const secondX = (wall.right - originX) / directionX;
-      entryDistance = Math.max(entryDistance, Math.min(firstX, secondX));
-      exitDistance = Math.min(exitDistance, Math.max(firstX, secondX));
-      if (entryDistance > exitDistance) return maxDistance;
-    }
-
-    if (Math.abs(directionY) < parallelEpsilon) {
-      if (originY < wall.top || originY > wall.bottom) return maxDistance;
-    } else {
-      const firstY = (wall.top - originY) / directionY;
-      const secondY = (wall.bottom - originY) / directionY;
-      entryDistance = Math.max(entryDistance, Math.min(firstY, secondY));
-      exitDistance = Math.min(exitDistance, Math.max(firstY, secondY));
-      if (entryDistance > exitDistance) return maxDistance;
-    }
-
-    if (exitDistance < 0 || entryDistance > maxDistance) return maxDistance;
-    return Phaser.Math.Clamp(entryDistance, 0, maxDistance);
+    return castRayToWall(originX, originY, directionX, directionY, wall, maxDistance);
   }
 
   private buildVisibilityPolygon(
@@ -524,78 +589,15 @@ export class ExploreScene extends Phaser.Scene {
     rayCount: number,
     walls: WallBounds[]
   ): LightPoint[] {
-    const fullCircle = Math.PI * 2;
-    const sweep = Math.min(angleRange, fullCircle);
-    const angles: number[] = [];
-
-    for (let index = 0; index <= rayCount; index += 1) {
-      angles.push((index / rayCount) * sweep);
-    }
-
-    // Add rays just either side of every nearby wall corner. These extra rays
-    // make the shadow edge tight and prevent light leaking through corners.
-    const epsilon = 0.00035;
-    for (const wall of walls) {
-      // Ignore corners outside this light's reach. The rectangle itself is
-      // still tested by every ray, so a long wall crossing the range is kept.
-      const nearestX = Phaser.Math.Clamp(originX, wall.left, wall.right);
-      const nearestY = Phaser.Math.Clamp(originY, wall.top, wall.bottom);
-      if (Phaser.Math.Distance.Between(originX, originY, nearestX, nearestY) > maxDistance) {
-        continue;
-      }
-
-      const corners = [
-        [wall.left, wall.top],
-        [wall.right, wall.top],
-        [wall.right, wall.bottom],
-        [wall.left, wall.bottom]
-      ];
-      for (const [cornerX, cornerY] of corners) {
-        const worldAngle = Math.atan2(cornerY - originY, cornerX - originX);
-        let relativeAngle = (worldAngle - startAngle) % fullCircle;
-        if (relativeAngle < 0) relativeAngle += fullCircle;
-        if (sweep < fullCircle - epsilon && relativeAngle > sweep) continue;
-        const clamped = Phaser.Math.Clamp(relativeAngle, 0, sweep);
-        angles.push(
-          Phaser.Math.Clamp(clamped - epsilon, 0, sweep),
-          clamped,
-          Phaser.Math.Clamp(clamped + epsilon, 0, sweep)
-        );
-      }
-    }
-
-    angles.sort((a, b) => a - b);
-    const uniqueAngles: number[] = [];
-    for (const angle of angles) {
-      if (uniqueAngles.length === 0 || angle - uniqueAngles[uniqueAngles.length - 1] > 0.000001) {
-        uniqueAngles.push(angle);
-      }
-    }
-
-    const boundaryPoints = uniqueAngles.map((relativeAngle) => {
-      const angle = startAngle + relativeAngle;
-      const directionX = Math.cos(angle);
-      const directionY = Math.sin(angle);
-      let distance = maxDistance;
-      for (const wall of walls) {
-        distance = Math.min(
-          distance,
-          this.rayDistanceToWall(
-            originX, originY, directionX, directionY, wall, maxDistance
-          )
-        );
-      }
-      return {
-        x: originX + directionX * distance,
-        y: originY + directionY * distance
-      };
-    });
-
-    // The boundary points are ordered by ray angle. Include the emitter as
-    // the first vertex so a sector closes back to its apex, not as a chord
-    // between its left and right ends. This is shared by the flashlight cone
-    // and the 360-degree ambient sight polygon.
-    return [{ x: originX, y: originY }, ...boundaryPoints];
+    return buildOccludedVisibilityPolygon(
+      originX,
+      originY,
+      maxDistance,
+      startAngle,
+      angleRange,
+      rayCount,
+      walls
+    );
   }
 
   private fillWorldPolygon(
@@ -736,20 +738,7 @@ export class ExploreScene extends Phaser.Scene {
     targetY: number,
     walls: WallBounds[]
   ): boolean {
-    const dx = targetX - this.player.x;
-    const dy = targetY - this.player.y;
-    const distance = Math.hypot(dx, dy);
-    if (distance <= 1) return false;
-
-    const directionX = dx / distance;
-    const directionY = dy / distance;
-    for (const wall of walls) {
-      const hitDistance = this.rayDistanceToWall(
-        this.player.x, this.player.y, directionX, directionY, wall, distance
-      );
-      if (hitDistance < distance - 1) return true;
-    }
-    return false;
+    return isPointBlockedByWalls(this.player.x, this.player.y, targetX, targetY, walls);
   }
 
   private updateLootVisibility(): void {
@@ -780,15 +769,19 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private revealCurrentRoom(): void {
-    if (this.player.y >= this.worldHeight - BALANCE.world.outsideHeight) return;
-    const column = Phaser.Math.Clamp(Math.floor(this.player.x / BALANCE.world.roomWidth), 0, 2);
-    const row = Phaser.Math.Clamp(Math.floor(this.player.y / BALANCE.world.roomHeight), 0, 1);
-    const index = row * 3 + column;
-    if (!this.exploredRooms.has(index)) {
-      this.exploredRooms.add(index);
-      this.refreshMap();
-      this.showMessage("Discovered: " + ROOMS[index].name, 1800);
-    }
+    const index = roomIndexAtPosition(
+      this.player.x,
+      this.player.y,
+      BALANCE.world.roomWidth,
+      BALANCE.world.roomHeight,
+      BALANCE.world.columns,
+      BALANCE.world.rows
+    );
+    if (index === null || this.exploredRooms.has(index)) return;
+
+    this.exploredRooms.add(index);
+    this.refreshMap();
+    this.showMessage("Discovered: " + ROOMS[index].name, 1800);
   }
 
   private nearestLoot(): LootObject | null {
@@ -821,8 +814,7 @@ export class ExploreScene extends Phaser.Scene {
       return;
     }
     if (!item) {
-      const gateDistance = Phaser.Math.Distance.Between(this.player.x, this.player.y, 840, 150);
-      if (!this.gateUnlocked && gateDistance < 96) {
+      if (!this.gateUnlocked && this.distanceToNearestLockedGate() < 96) {
         this.showMessage("The iron gate is locked. Buy a gate key at the van.", 2200);
       } else {
         this.showMessage("Nothing useful nearby.", 900);
@@ -882,7 +874,17 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private isAtVan(): boolean {
-    return Phaser.Math.Distance.Between(this.player.x, this.player.y, 630, 682) < 82;
+    return Phaser.Math.Distance.Between(this.player.x, this.player.y, this.vanX, this.vanY) < 82;
+  }
+
+  private distanceToNearestLockedGate(): number {
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const gate of this.gateParts) {
+      const body = gate.body as Phaser.Physics.Arcade.StaticBody | undefined;
+      if (!body?.enable) continue;
+      nearest = Math.min(nearest, Phaser.Math.Distance.Between(this.player.x, this.player.y, gate.x, gate.y));
+    }
+    return nearest;
   }
 
   private emitInteractionNoise(intensity: number): void {
@@ -907,7 +909,7 @@ export class ExploreScene extends Phaser.Scene {
     } else {
       const item = this.nearestLoot();
       if (item) line = "E  Pick up " + item.name + (item.kind === "valuable" ? "  ($" + item.value + ")" : "  ·  RELIC");
-      else if (!this.gateUnlocked && Phaser.Math.Distance.Between(this.player.x, this.player.y, 840, 150) < 105) {
+      else if (!this.gateUnlocked && this.distanceToNearestLockedGate() < 105) {
         line = "The gate is sealed. Buy a key at the van.";
       }
     }
@@ -920,28 +922,40 @@ export class ExploreScene extends Phaser.Scene {
     this.mapLabel.setVisible(true);
     if (!this.mapOpen) return;
 
-    const startX = this.scale.width - 198;
-    const startY = 44;
-    const roomW = 54;
-    const roomH = 42;
+    const columns = BALANCE.world.columns;
+    const rows = BALANCE.world.rows;
+    const cellWidth = 34;
+    const cellHeight = 24;
+    const gutter = 4;
+    const boardWidth = columns * cellWidth + (columns - 1) * gutter;
+    const boardHeight = rows * cellHeight + (rows - 1) * gutter;
+    const startX = this.scale.width - boardWidth - 22;
+    const startY = 48;
+
     this.mapGraphic.fillStyle(0x11131b, 0.94);
-    this.mapGraphic.fillRoundedRect(startX - 14, startY - 14, 190, 124, 8);
+    this.mapGraphic.fillRoundedRect(startX - 10, startY - 10, boardWidth + 20, boardHeight + 40, 8);
     this.mapGraphic.lineStyle(1, 0x9f8968, 0.7);
+
     for (let index = 0; index < ROOMS.length; index += 1) {
       const room = ROOMS[index];
-      const x = startX + room.column * (roomW + 3);
-      const y = startY + room.row * (roomH + 3);
+      const x = startX + room.column * (cellWidth + gutter);
+      const y = startY + room.row * (cellHeight + gutter);
       const explored = this.exploredRooms.has(index);
       this.mapGraphic.fillStyle(explored ? 0x6b5945 : 0x272730, 1);
-      this.mapGraphic.fillRect(x, y, roomW, roomH);
-      this.mapGraphic.strokeRect(x, y, roomW, roomH);
+      this.mapGraphic.fillRect(x, y, cellWidth, cellHeight);
+      this.mapGraphic.strokeRect(x, y, cellWidth, cellHeight);
       this.mapGraphic.fillStyle(explored ? 0xe3c48e : 0x67616a, 1);
-      this.mapGraphic.fillCircle(x + roomW / 2, y + roomH / 2, explored ? 3 : 2);
+      this.mapGraphic.fillCircle(x + cellWidth / 2, y + cellHeight / 2, explored ? 3 : 2);
     }
-    this.mapGraphic.fillStyle(0xc39a5d, 1);
-    this.mapGraphic.fillCircle(startX + 81, startY + 100, 4);
+
+    // The gate is shown as a divider between the front rooms and the sealed wing.
+    const gateX = startX + ((columns - 1) / columns) * boardWidth;
     this.mapGraphic.fillStyle(this.gateUnlocked ? 0x6d9d70 : 0xa44646, 1);
-    this.mapGraphic.fillRect(startX + 118, startY + 17, 4, 11);
+    this.mapGraphic.fillRect(gateX - 2, startY, 4, boardHeight);
+
+    const vanMapX = startX + (this.vanX / this.worldWidth) * boardWidth;
+    this.mapGraphic.fillStyle(0xc39a5d, 1);
+    this.mapGraphic.fillCircle(vanMapX, startY + boardHeight + 19, 3);
   }
 
   private updateHud(): void {
@@ -982,13 +996,13 @@ export class ExploreScene extends Phaser.Scene {
       .setStrokeStyle(2, won ? 0xb79a68 : 0x9b5854)
       .setScrollFactor(0)
       .setDepth(600);
-    this.add.text(centerX, centerY - 48, title, {
+    this.addReadableText(centerX, centerY - 48, title, {
       fontFamily: "Georgia, serif",
       fontSize: "28px",
       color: won ? "#e8d6ad" : "#c98a82",
       align: "center"
     }).setOrigin(0.5).setScrollFactor(0).setDepth(601);
-    this.add.text(centerX, centerY + 4, subtitle, {
+    this.addReadableText(centerX, centerY + 4, subtitle, {
       fontFamily: "Arial, sans-serif",
       fontSize: "15px",
       color: "#d8ccba",
@@ -1004,7 +1018,7 @@ export class ExploreScene extends Phaser.Scene {
     restartButton.on("pointerout", () => restartButton.setFillStyle(0x806342, 1));
     restartButton.on("pointerdown", () => this.restartRun());
 
-    this.add.text(centerX, centerY + 68, "RESTART  [R]", {
+    this.addReadableText(centerX, centerY + 68, "RESTART  [R]", {
       fontFamily: "Arial, sans-serif",
       fontSize: "13px",
       color: "#fff1d9",

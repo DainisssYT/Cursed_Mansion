@@ -18,9 +18,9 @@ The Entity has an overhead view of the layout, but not perfect vision of the Exp
 
 ## Current prototype slice
 
-The first implementation is a single-player Explorer training run on a compact six-room floor plan. It currently has top-down movement, sneak/walk/sprint speeds, sprint stamina, a pointer-aimed flashlight, room discovery and a small team-map display, collectible valuables, a van drop-off, a purchasable gate key, two relics and a round timer. Supplied Kenney spritesheet and audio assets are loaded.
+The current single-player Explorer training run uses a 12-room, 4×3 floor plan. Nine rooms form the front wing and three rooms make up the gated sealed wing. The run includes top-down movement, sneak/walk/sprint speeds, stamina, a pointer-aimed flashlight with wall-clipped visibility, fog, room discovery, collectible valuables, a van drop-off, a purchasable gate key, two relics and a round timer. The minimap follows the same data-driven room grid.
 
-This is deliberately an early playable slice, not yet the complete multiplayer MVP. Health/downing, the playable Entity role, PeerJS networking, Entity Dread/Influence, creatures, and the full 12-room layout are subsequent milestones.
+This remains an early playable slice, not the complete multiplayer MVP. Health/downing, the playable Entity role, PeerJS networking, Entity Dread/Influence, and creatures remain subsequent milestones.
 
 ## Controls
 
@@ -47,4 +47,5 @@ This is deliberately an early playable slice, not yet the complete multiplayer M
 - The Entity must not receive perfect Explorer positions. Its normal information is noise events and temporary spots only.
 - Keep the simulation separate from rendering and make role-filtered network snapshots explicit.
 - Put balance values, prices, speeds, and cooldowns in data files.
-- Keep the first playable scope small. Add extra rooms, abilities, creatures, rearranging, and unlock collections only after the core loop works.
+- Keep the first playable scope small. The 12-room floor plan is now in place; add multiplayer, role-specific vision, downing/reviving, and Entity progression as separate tested milestones.
+- Keep room dimensions, grid sizes, prices, speeds, and cooldowns data-driven. Regression tests should cover room indexing, wall occlusion, and readable text layout.

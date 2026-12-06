@@ -1,8 +1,18 @@
 import Phaser from "phaser";
+import { withReadableTextPadding } from "../ui/textStyle.js";
 
 export class MenuScene extends Phaser.Scene {
   constructor() {
     super("MenuScene");
+  }
+
+  private addReadableText(
+    x: number,
+    y: number,
+    text: string,
+    style: Phaser.Types.GameObjects.Text.TextStyle
+  ): Phaser.GameObjects.Text {
+    return this.add.text(x, y, text, withReadableTextPadding(style));
   }
 
   create(): void {
@@ -28,14 +38,14 @@ export class MenuScene extends Phaser.Scene {
     silhouette.fillStyle(0xc9a76b, 0.55);
     silhouette.fillCircle(centerX, height * 0.56, 4);
 
-    this.add.text(centerX, height * 0.1, "THE", {
+    this.addReadableText(centerX, height * 0.1, "THE", {
       fontFamily: "Georgia, serif",
       fontSize: "16px",
       color: "#bda987",
       letterSpacing: 12
     }).setOrigin(0.5);
 
-    this.add.text(centerX, height * 0.4, "MANSION", {
+    this.addReadableText(centerX, height * 0.4, "MANSION", {
       fontFamily: "Georgia, serif",
       fontSize: width < 700 ? "48px" : "68px",
       color: "#eee2cd",
@@ -43,7 +53,7 @@ export class MenuScene extends Phaser.Scene {
       shadow: { offsetX: 0, offsetY: 3, color: "#000000", blur: 12, fill: true }
     }).setOrigin(0.5);
 
-    this.add.text(centerX, height * 0.49, "SOME THINGS SHOULD STAY BURIED", {
+    this.addReadableText(centerX, height * 0.49, "SOME THINGS SHOULD STAY BURIED", {
       fontFamily: "Arial, sans-serif",
       fontSize: "11px",
       color: "#b5a58e",
@@ -53,7 +63,7 @@ export class MenuScene extends Phaser.Scene {
     const button = this.add.rectangle(centerX, height * 0.72, 250, 58, 0x8c704d, 0.95)
       .setStrokeStyle(1, 0xd4bd94)
       .setInteractive({ useHandCursor: true });
-    const buttonLabel = this.add.text(centerX, height * 0.72, "ENTER THE MANSION", {
+    const buttonLabel = this.addReadableText(centerX, height * 0.72, "ENTER THE MANSION", {
       fontFamily: "Arial, sans-serif",
       fontSize: "14px",
       color: "#fff4df",
@@ -66,7 +76,7 @@ export class MenuScene extends Phaser.Scene {
     button.on("pointerdown", () => this.startRun());
     buttonLabel.setInteractive({ useHandCursor: true }).on("pointerdown", () => this.startRun());
 
-    this.add.text(centerX, height * 0.84, "A SOLO EXPLORER PROTOTYPE  •  MORE OF THE MANSION IS STILL LOCKED", {
+    this.addReadableText(centerX, height * 0.84, "SOLO EXPLORER TRAINING RUN  •  12 ROOMS  •  MORE THREATS TO COME", {
       fontFamily: "Arial, sans-serif",
       fontSize: width < 700 ? "9px" : "10px",
       color: "#82796f",
