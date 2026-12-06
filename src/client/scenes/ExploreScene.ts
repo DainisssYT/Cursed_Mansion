@@ -4,6 +4,7 @@ import { BALANCE, LOOT, ROOMS, type LootDefinition } from "../../data/gameData";
 interface LootObject extends LootDefinition {
   state: "world" | "carried" | "secured";
   sprite: Phaser.GameObjects.Image;
+  lightRevealed: boolean;
 }
 
 interface NoiseEvent {
@@ -26,7 +27,10 @@ export class ExploreScene extends Phaser.Scene {
   private mapGraphic!: Phaser.GameObjects.Graphics;
   private mapLabel!: Phaser.GameObjects.Text;
   private darkness!: Phaser.GameObjects.Rectangle;
+  private visionMaskGraphic!: Phaser.GameObjects.Graphics;
+  private visionMask!: Phaser.Display.Masks.GeometryMask;
   private flashlightGraphic!: Phaser.GameObjects.Graphics;
+  private flashlightAngle = 0;
   private mapOpen = false;
   private flashlightOn = true;
   private gateUnlocked = false;
@@ -108,9 +112,17 @@ export class ExploreScene extends Phaser.Scene {
       restart: Phaser.Input.Keyboard.KeyCodes.R
     }) as Record<string, Phaser.Input.Keyboard.Key>;
 
-    this.darkness = this.add.rectangle(0, 0, this.worldWidth, this.worldHeight, 0x07080e, 0.58)
+    // The mask leaves a small area around the Explorer and the flashlight beam clear.
+    // Everything outside those shapes stays covered by dense darkness.
+    this.visionMaskGraphic = this.make.graphics({ x: 0, y: 0 });
+    this.visionMask = this.visionMaskGraphic.createGeometryMask();
+    this.visionMask.invertAlpha = true;
+    this.darkness = this.add.rectangle(
+      0, 0, this.worldWidth, this.worldHeight, 0x07080e, BALANCE.vision.darknessAlpha
+    )
       .setOrigin(0)
-      .setDepth(40);
+      .setDepth(40)
+      .setMask(this.visionMask);
     this.flashlightGraphic = this.add.graphics().setDepth(41);
 
     this.hud = this.add.text(18, 14, "", {
@@ -167,6 +179,7 @@ export class ExploreScene extends Phaser.Scene {
 
     this.updateMovement(time, delta);
     this.updateFlashlight();
+    this.updateLootVisibility();
     this.revealCurrentRoom();
     this.updateInteractionPrompt();
     this.updateHud();
@@ -318,9 +331,10 @@ export class ExploreScene extends Phaser.Scene {
     this.loot = LOOT.map((definition) => {
       const sprite = this.add.image(definition.x, definition.y, "items", definition.icon)
         .setScale(definition.kind === "relic" ? 0.42 : 0.34)
-        .setDepth(25);
-      sprite.setAlpha(0.95);
-      return { ...definition, state: "world" as const, sprite };
+        .setDepth(25)
+        .setAlpha(0.95)
+        .setVisible(false);
+      return { ...definition, state: "world" as const, sprite, lightRevealed: false };
     });
   }
 
@@ -391,19 +405,44 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private updateFlashlight(): void {
+    this.visionMaskGraphic.clear();
+    this.visionMaskGraphic.fillStyle(0xffffff, 1);
+    this.visionMaskGraphic.fillCircle(
+      this.player.x,
+      this.player.y,
+      BALANCE.vision.explorer.ambientRadius
+    );
+
     this.flashlightGraphic.clear();
     if (!this.flashlightOn) return;
 
     const pointer = this.cameras.main.getWorldPoint(this.input.activePointer.x, this.input.activePointer.y);
-    const angle = Phaser.Math.Angle.Between(this.player.x, this.player.y, pointer.x, pointer.y);
+    this.flashlightAngle = Phaser.Math.Angle.Between(
+      this.player.x, this.player.y, pointer.x, pointer.y
+    );
     const halfAngle = Phaser.Math.DegToRad(BALANCE.explorer.flashlightAngleDegrees / 2);
     const range = BALANCE.explorer.flashlightRange;
 
-    this.flashlightGraphic.fillStyle(0xffdca2, 0.16);
+    // The flashlight cone is also part of the fog mask, so it reveals the room
+    // instead of merely drawing a translucent shape over an already-visible map.
+    this.visionMaskGraphic.beginPath();
+    this.visionMaskGraphic.moveTo(this.player.x, this.player.y);
+    for (let step = 0; step <= 24; step += 1) {
+      const ray = this.flashlightAngle - halfAngle + (step / 24) * halfAngle * 2;
+      this.visionMaskGraphic.lineTo(
+        this.player.x + Math.cos(ray) * range,
+        this.player.y + Math.sin(ray) * range
+      );
+    }
+    this.visionMaskGraphic.closePath();
+    this.visionMaskGraphic.fillPath();
+
+    // A restrained warm tint makes the active beam readable without washing out art.
+    this.flashlightGraphic.fillStyle(0xffdca2, 0.075);
     this.flashlightGraphic.beginPath();
     this.flashlightGraphic.moveTo(this.player.x, this.player.y);
-    for (let step = 0; step <= 18; step += 1) {
-      const ray = angle - halfAngle + (step / 18) * halfAngle * 2;
+    for (let step = 0; step <= 24; step += 1) {
+      const ray = this.flashlightAngle - halfAngle + (step / 24) * halfAngle * 2;
       this.flashlightGraphic.lineTo(
         this.player.x + Math.cos(ray) * range,
         this.player.y + Math.sin(ray) * range
@@ -411,8 +450,40 @@ export class ExploreScene extends Phaser.Scene {
     }
     this.flashlightGraphic.closePath();
     this.flashlightGraphic.fillPath();
-    this.flashlightGraphic.fillStyle(0xffe8be, 0.035);
-    this.flashlightGraphic.fillCircle(this.player.x, this.player.y, 52);
+    this.flashlightGraphic.fillStyle(0xffe8be, 0.025);
+    this.flashlightGraphic.fillCircle(this.player.x, this.player.y, 36);
+  }
+
+  private isInsideFlashlight(x: number, y: number): boolean {
+    const distance = Phaser.Math.Distance.Between(this.player.x, this.player.y, x, y);
+    if (!this.flashlightOn || distance > BALANCE.explorer.flashlightRange) return false;
+
+    const itemAngle = Phaser.Math.Angle.Between(this.player.x, this.player.y, x, y);
+    const difference = Math.abs(Phaser.Math.Angle.Wrap(itemAngle - this.flashlightAngle));
+    return difference <= Phaser.Math.DegToRad(BALANCE.explorer.flashlightAngleDegrees / 2);
+  }
+
+  private updateLootVisibility(): void {
+    for (const item of this.loot) {
+      if (item.state !== "world") {
+        item.sprite.setVisible(false);
+        continue;
+      }
+
+      const distance = Phaser.Math.Distance.Between(
+        this.player.x, this.player.y, item.x, item.y
+      );
+      const closeEnough = distance <= BALANCE.vision.explorer.itemProximityRadius;
+      const illuminated = this.isInsideFlashlight(item.x, item.y);
+
+      // Once the beam has identified an item, it remains recognisable in the
+      // Explorer's small ambient vision radius, but not through distant fog.
+      if (illuminated) item.lightRevealed = true;
+      const withinLocalSight = distance <= BALANCE.vision.explorer.ambientRadius;
+      item.sprite.setVisible(
+        closeEnough || (item.lightRevealed && (withinLocalSight || illuminated))
+      );
+    }
   }
 
   private revealCurrentRoom(): void {
