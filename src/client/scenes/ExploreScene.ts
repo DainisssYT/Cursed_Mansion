@@ -453,10 +453,10 @@ export class ExploreScene extends Phaser.Scene {
       range,
       this.flashlightAngle - halfAngle,
       halfAngle * 2,
-      48,
+      64,
       walls
     );
-    this.fillWorldPolygon(this.flashlightGraphic, this.flashlightVisibilityPolygon, 0xffdca2, 0.075);
+    this.fillWorldPolygon(this.flashlightGraphic, this.flashlightVisibilityPolygon, 0xffdca2, 0.095);
   }
 
   private getVisionWallBounds(): WallBounds[] {
@@ -484,32 +484,35 @@ export class ExploreScene extends Phaser.Scene {
     wall: WallBounds,
     maxDistance: number
   ): number {
-    let near = Number.NEGATIVE_INFINITY;
-    let far = Number.POSITIVE_INFINITY;
+    // Slab intersection for a ray against an axis-aligned wall rectangle.
+    // Start the interval at zero so a light source that is ever placed inside
+    // a blocker cannot illuminate through it.
+    let entryDistance = 0;
+    let exitDistance = maxDistance;
+    const parallelEpsilon = 0.000001;
 
-    if (Math.abs(directionX) < 0.000001) {
+    if (Math.abs(directionX) < parallelEpsilon) {
       if (originX < wall.left || originX > wall.right) return maxDistance;
     } else {
       const firstX = (wall.left - originX) / directionX;
       const secondX = (wall.right - originX) / directionX;
-      near = Math.max(near, Math.min(firstX, secondX));
-      far = Math.min(far, Math.max(firstX, secondX));
+      entryDistance = Math.max(entryDistance, Math.min(firstX, secondX));
+      exitDistance = Math.min(exitDistance, Math.max(firstX, secondX));
+      if (entryDistance > exitDistance) return maxDistance;
     }
 
-    if (Math.abs(directionY) < 0.000001) {
+    if (Math.abs(directionY) < parallelEpsilon) {
       if (originY < wall.top || originY > wall.bottom) return maxDistance;
     } else {
       const firstY = (wall.top - originY) / directionY;
       const secondY = (wall.bottom - originY) / directionY;
-      near = Math.max(near, Math.min(firstY, secondY));
-      far = Math.min(far, Math.max(firstY, secondY));
+      entryDistance = Math.max(entryDistance, Math.min(firstY, secondY));
+      exitDistance = Math.min(exitDistance, Math.max(firstY, secondY));
+      if (entryDistance > exitDistance) return maxDistance;
     }
 
-    if (far < near || far < 0) return maxDistance;
-    const hitDistance = near >= 0 ? near : far;
-    return hitDistance >= 0 && hitDistance < maxDistance
-      ? hitDistance
-      : maxDistance;
+    if (exitDistance < 0 || entryDistance > maxDistance) return maxDistance;
+    return Phaser.Math.Clamp(entryDistance, 0, maxDistance);
   }
 
   private buildVisibilityPolygon(
@@ -533,6 +536,14 @@ export class ExploreScene extends Phaser.Scene {
     // make the shadow edge tight and prevent light leaking through corners.
     const epsilon = 0.00035;
     for (const wall of walls) {
+      // Ignore corners outside this light's reach. The rectangle itself is
+      // still tested by every ray, so a long wall crossing the range is kept.
+      const nearestX = Phaser.Math.Clamp(originX, wall.left, wall.right);
+      const nearestY = Phaser.Math.Clamp(originY, wall.top, wall.bottom);
+      if (Phaser.Math.Distance.Between(originX, originY, nearestX, nearestY) > maxDistance) {
+        continue;
+      }
+
       const corners = [
         [wall.left, wall.top],
         [wall.right, wall.top],
@@ -561,7 +572,7 @@ export class ExploreScene extends Phaser.Scene {
       }
     }
 
-    return uniqueAngles.map((relativeAngle) => {
+    const boundaryPoints = uniqueAngles.map((relativeAngle) => {
       const angle = startAngle + relativeAngle;
       const directionX = Math.cos(angle);
       const directionY = Math.sin(angle);
@@ -579,6 +590,12 @@ export class ExploreScene extends Phaser.Scene {
         y: originY + directionY * distance
       };
     });
+
+    // The boundary points are ordered by ray angle. Include the emitter as
+    // the first vertex so a sector closes back to its apex, not as a chord
+    // between its left and right ends. This is shared by the flashlight cone
+    // and the 360-degree ambient sight polygon.
+    return [{ x: originX, y: originY }, ...boundaryPoints];
   }
 
   private fillWorldPolygon(
@@ -596,6 +613,17 @@ export class ExploreScene extends Phaser.Scene {
     }
     graphics.closePath();
     graphics.fillPath();
+
+    // A restrained outline makes the cone's wall-clipped edge legible without
+    // drawing the old fixed-length, unoccluded triangular beam.
+    graphics.lineStyle(1, 0xffe8c1, 0.12);
+    graphics.beginPath();
+    graphics.moveTo(points[0].x, points[0].y);
+    for (let index = 1; index < points.length; index += 1) {
+      graphics.lineTo(points[index].x, points[index].y);
+    }
+    graphics.closePath();
+    graphics.strokePath();
   }
 
   private eraseFogInsidePolygon(
