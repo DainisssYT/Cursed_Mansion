@@ -12,6 +12,16 @@ import { getDropPosition } from "../../game/lootDrop.js";
 import { getPressedNetworkActions } from "../../game/networkActions.js";
 import { getEchoPulseTarget } from "../../game/entitySignals.js";
 import { claimLoot, dropLoot, secureLoot } from "../../game/teamLoot.js";
+import {
+  LIFE_STATES,
+  addStun,
+  createHealthState,
+  damageHealth,
+  healHealthState,
+  reviveHealthState,
+  tickHealthState,
+  type HealthState
+} from "../../game/health.js";
 import type { PeerRoom } from "../../net/peerRoom.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
 
@@ -58,6 +68,13 @@ interface NetworkRemotePlayer {
   keys: Record<string, boolean>;
   updatedAt: number;
   health: number;
+  lifeState: "alive" | "downed" | "respawning";
+  downedMsRemaining: number;
+  respawnMsRemaining: number;
+  protectionMsRemaining: number;
+  stunMsRemaining: number;
+  bandages: number;
+  medkits: number;
   stamina: number;
   sprintLocked: boolean;
   lastMode: string;
@@ -83,7 +100,16 @@ export class ExploreScene extends Phaser.Scene {
   private hudStaminaText!: Phaser.GameObjects.Text;
   private hudPanel!: Phaser.GameObjects.Graphics;
   private hudBars!: Phaser.GameObjects.Graphics;
-  private health = 100;
+  private health = BALANCE.explorer.maxHealth;
+  private lifeState: "alive" | "downed" | "respawning" = LIFE_STATES.ALIVE;
+  private downedMsRemaining = 0;
+  private respawnMsRemaining = 0;
+  private protectionMsRemaining = 0;
+  private stunMsRemaining = 0;
+  private bandages = 0;
+  private medkits = 0;
+  private reviveChannels = new Map<string, { targetId: string; progressMs: number }>();
+  private bandageChannels = new Map<string, { targetId: string; progressMs: number }>();
   private prompt!: Phaser.GameObjects.Text;
   private message!: Phaser.GameObjects.Text;
   private mapGraphic!: Phaser.GameObjects.Graphics;
@@ -185,7 +211,16 @@ export class ExploreScene extends Phaser.Scene {
     this.flashlightOn = true;
     this.gateUnlocked = false;
     this.money = 0;
-    this.health = 100;
+    this.health = BALANCE.explorer.maxHealth;
+    this.lifeState = LIFE_STATES.ALIVE;
+    this.downedMsRemaining = 0;
+    this.respawnMsRemaining = 0;
+    this.protectionMsRemaining = 0;
+    this.stunMsRemaining = 0;
+    this.bandages = 0;
+    this.medkits = 0;
+    this.reviveChannels.clear();
+    this.bandageChannels.clear();
     this.stamina = 100;
     this.sprintLocked = false;
     this.carried = null;
@@ -252,7 +287,12 @@ export class ExploreScene extends Phaser.Scene {
       drop: Phaser.Input.Keyboard.KeyCodes.G,
       flashlight: Phaser.Input.Keyboard.KeyCodes.F,
       map: Phaser.Input.Keyboard.KeyCodes.M,
-      buy: Phaser.Input.Keyboard.KeyCodes.B
+      buy: Phaser.Input.Keyboard.KeyCodes.B,
+      revive: Phaser.Input.Keyboard.KeyCodes.R,
+      bandage: Phaser.Input.Keyboard.KeyCodes.H,
+      medkit: Phaser.Input.Keyboard.KeyCodes.J,
+      buyBandage: Phaser.Input.Keyboard.KeyCodes.ONE,
+      buyMedkit: Phaser.Input.Keyboard.KeyCodes.TWO
     }) as Record<string, Phaser.Input.Keyboard.Key>;
     this.input.keyboard?.on("keydown", this.handleSceneKeydown, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleSceneShutdown, this);
@@ -767,10 +807,17 @@ export class ExploreScene extends Phaser.Scene {
       sprite,
       keys: {},
       updatedAt: 0,
+      health: BALANCE.explorer.maxHealth,
+      lifeState: LIFE_STATES.ALIVE,
+      downedMsRemaining: 0,
+      respawnMsRemaining: 0,
+      protectionMsRemaining: 0,
+      stunMsRemaining: 0,
+      bandages: 0,
+      medkits: 0,
       stamina: 100,
       sprintLocked: false,
       lastMode: "Walking",
-      health: 100,
       targetX: x,
       targetY: y,
       nextNoiseAt: 0
