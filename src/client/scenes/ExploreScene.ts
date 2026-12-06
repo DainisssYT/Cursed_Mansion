@@ -1,6 +1,20 @@
 import Phaser from "phaser";
 import { BALANCE, LOOT, ROOMS, type LootDefinition } from "../../data/gameData";
 
+const FOG_TEXTURE_KEY = "explorer-vision-fog";
+
+interface WallBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+interface LightPoint {
+  x: number;
+  y: number;
+}
+
 interface LootObject extends LootDefinition {
   state: "world" | "carried" | "secured";
   sprite: Phaser.GameObjects.Image;
@@ -30,6 +44,7 @@ export class ExploreScene extends Phaser.Scene {
   private fogContext!: CanvasRenderingContext2D;
   private fogImage!: Phaser.GameObjects.Image;
   private flashlightGraphic!: Phaser.GameObjects.Graphics;
+  private flashlightVisibilityPolygon: LightPoint[] = [];
   private nextFogRefreshAt = 0;
   private flashlightAngle = 0;
   private mapOpen = false;
@@ -112,26 +127,28 @@ export class ExploreScene extends Phaser.Scene {
       buy: Phaser.Input.Keyboard.KeyCodes.B,
       restart: Phaser.Input.Keyboard.KeyCodes.R
     }) as Record<string, Phaser.Input.Keyboard.Key>;
+    this.input.keyboard?.on("keydown", this.handleSceneKeydown, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleSceneShutdown, this);
 
     // Draw fog into its own canvas texture and erase the illuminated areas.
     // Unlike inverted GeometryMasks, Canvas compositing behaves the same with
     // both Phaser's WebGL and Canvas renderers.
-    const fogKey = "explorer-vision-fog";
-    if (this.textures.exists(fogKey)) this.textures.remove(fogKey);
+    if (this.textures.exists(FOG_TEXTURE_KEY)) this.textures.remove(FOG_TEXTURE_KEY);
     const fogScale = BALANCE.vision.textureScale;
     const texture = this.textures.createCanvas(
-      fogKey,
+      FOG_TEXTURE_KEY,
       Math.ceil(this.worldWidth * fogScale),
       Math.ceil(this.worldHeight * fogScale)
     );
     if (!texture) throw new Error("Could not create the Explorer vision texture.");
     this.fogTexture = texture;
     this.fogContext = texture.getContext();
-    this.fogImage = this.add.image(0, 0, fogKey)
+    this.fogImage = this.add.image(0, 0, FOG_TEXTURE_KEY)
       .setOrigin(0)
       .setScale(1 / fogScale)
       .setDepth(40);
     this.flashlightGraphic = this.add.graphics().setDepth(41);
+    this.updateFlashlight();
     this.redrawFog(0);
 
     this.hud = this.add.text(18, 14, "", {
@@ -182,7 +199,7 @@ export class ExploreScene extends Phaser.Scene {
 
   update(time: number, delta: number): void {
     if (this.ended) {
-      if (Phaser.Input.Keyboard.JustDown(this.keys.restart)) this.scene.restart();
+      if (Phaser.Input.Keyboard.JustDown(this.keys.restart)) this.restartRun();
       return;
     }
 
@@ -416,6 +433,7 @@ export class ExploreScene extends Phaser.Scene {
 
   private updateFlashlight(): void {
     this.flashlightGraphic.clear();
+    this.flashlightVisibilityPolygon = [];
     if (!this.flashlightOn) return;
 
     const pointer = this.cameras.main.getWorldPoint(this.input.activePointer.x, this.input.activePointer.y);
@@ -424,22 +442,200 @@ export class ExploreScene extends Phaser.Scene {
     );
     const halfAngle = Phaser.Math.DegToRad(BALANCE.explorer.flashlightAngleDegrees / 2);
     const range = BALANCE.explorer.flashlightRange;
+    const walls = this.getVisionWallBounds();
 
-    // Keep a subtle warm cone over the properly cut-out fog below.
-    this.flashlightGraphic.fillStyle(0xffdca2, 0.075);
-    this.flashlightGraphic.beginPath();
-    this.flashlightGraphic.moveTo(this.player.x, this.player.y);
-    for (let step = 0; step <= 24; step += 1) {
-      const ray = this.flashlightAngle - halfAngle + (step / 24) * halfAngle * 2;
-      this.flashlightGraphic.lineTo(
-        this.player.x + Math.cos(ray) * range,
-        this.player.y + Math.sin(ray) * range
-      );
+    // Cast the flashlight's rays against the same static wall bodies used by
+    // Arcade Physics. The visual beam and the fog opening therefore terminate
+    // on exactly the same surfaces.
+    this.flashlightVisibilityPolygon = this.buildVisibilityPolygon(
+      this.player.x,
+      this.player.y,
+      range,
+      this.flashlightAngle - halfAngle,
+      halfAngle * 2,
+      48,
+      walls
+    );
+    this.fillWorldPolygon(this.flashlightGraphic, this.flashlightVisibilityPolygon, 0xffdca2, 0.075);
+  }
+
+  private getVisionWallBounds(): WallBounds[] {
+    const bounds: WallBounds[] = [];
+    for (const child of this.walls.getChildren()) {
+      const body = (child as Phaser.GameObjects.GameObject & {
+        body?: Phaser.Physics.Arcade.StaticBody;
+      }).body;
+      if (!body || !body.enable) continue;
+      bounds.push({
+        left: body.x,
+        top: body.y,
+        right: body.x + body.width,
+        bottom: body.y + body.height
+      });
     }
-    this.flashlightGraphic.closePath();
-    this.flashlightGraphic.fillPath();
-    this.flashlightGraphic.fillStyle(0xffe8be, 0.025);
-    this.flashlightGraphic.fillCircle(this.player.x, this.player.y, 36);
+    return bounds;
+  }
+
+  private rayDistanceToWall(
+    originX: number,
+    originY: number,
+    directionX: number,
+    directionY: number,
+    wall: WallBounds,
+    maxDistance: number
+  ): number {
+    let near = Number.NEGATIVE_INFINITY;
+    let far = Number.POSITIVE_INFINITY;
+
+    if (Math.abs(directionX) < 0.000001) {
+      if (originX < wall.left || originX > wall.right) return maxDistance;
+    } else {
+      const firstX = (wall.left - originX) / directionX;
+      const secondX = (wall.right - originX) / directionX;
+      near = Math.max(near, Math.min(firstX, secondX));
+      far = Math.min(far, Math.max(firstX, secondX));
+    }
+
+    if (Math.abs(directionY) < 0.000001) {
+      if (originY < wall.top || originY > wall.bottom) return maxDistance;
+    } else {
+      const firstY = (wall.top - originY) / directionY;
+      const secondY = (wall.bottom - originY) / directionY;
+      near = Math.max(near, Math.min(firstY, secondY));
+      far = Math.min(far, Math.max(firstY, secondY));
+    }
+
+    if (far < near || far < 0) return maxDistance;
+    const hitDistance = near >= 0 ? near : far;
+    return hitDistance >= 0 && hitDistance < maxDistance
+      ? hitDistance
+      : maxDistance;
+  }
+
+  private buildVisibilityPolygon(
+    originX: number,
+    originY: number,
+    maxDistance: number,
+    startAngle: number,
+    angleRange: number,
+    rayCount: number,
+    walls: WallBounds[]
+  ): LightPoint[] {
+    const fullCircle = Math.PI * 2;
+    const sweep = Math.min(angleRange, fullCircle);
+    const angles: number[] = [];
+
+    for (let index = 0; index <= rayCount; index += 1) {
+      angles.push((index / rayCount) * sweep);
+    }
+
+    // Add rays just either side of every nearby wall corner. These extra rays
+    // make the shadow edge tight and prevent light leaking through corners.
+    const epsilon = 0.00035;
+    for (const wall of walls) {
+      const corners = [
+        [wall.left, wall.top],
+        [wall.right, wall.top],
+        [wall.right, wall.bottom],
+        [wall.left, wall.bottom]
+      ];
+      for (const [cornerX, cornerY] of corners) {
+        const worldAngle = Math.atan2(cornerY - originY, cornerX - originX);
+        let relativeAngle = (worldAngle - startAngle) % fullCircle;
+        if (relativeAngle < 0) relativeAngle += fullCircle;
+        if (sweep < fullCircle - epsilon && relativeAngle > sweep) continue;
+        const clamped = Phaser.Math.Clamp(relativeAngle, 0, sweep);
+        angles.push(
+          Phaser.Math.Clamp(clamped - epsilon, 0, sweep),
+          clamped,
+          Phaser.Math.Clamp(clamped + epsilon, 0, sweep)
+        );
+      }
+    }
+
+    angles.sort((a, b) => a - b);
+    const uniqueAngles: number[] = [];
+    for (const angle of angles) {
+      if (uniqueAngles.length === 0 || angle - uniqueAngles[uniqueAngles.length - 1] > 0.000001) {
+        uniqueAngles.push(angle);
+      }
+    }
+
+    return uniqueAngles.map((relativeAngle) => {
+      const angle = startAngle + relativeAngle;
+      const directionX = Math.cos(angle);
+      const directionY = Math.sin(angle);
+      let distance = maxDistance;
+      for (const wall of walls) {
+        distance = Math.min(
+          distance,
+          this.rayDistanceToWall(
+            originX, originY, directionX, directionY, wall, maxDistance
+          )
+        );
+      }
+      return {
+        x: originX + directionX * distance,
+        y: originY + directionY * distance
+      };
+    });
+  }
+
+  private fillWorldPolygon(
+    graphics: Phaser.GameObjects.Graphics,
+    points: LightPoint[],
+    color: number,
+    alpha: number
+  ): void {
+    if (points.length < 3) return;
+    graphics.fillStyle(color, alpha);
+    graphics.beginPath();
+    graphics.moveTo(points[0].x, points[0].y);
+    for (let index = 1; index < points.length; index += 1) {
+      graphics.lineTo(points[index].x, points[index].y);
+    }
+    graphics.closePath();
+    graphics.fillPath();
+  }
+
+  private eraseFogInsidePolygon(
+    points: LightPoint[],
+    centerX: number,
+    centerY: number,
+    radius: number,
+    edgeAlpha: number,
+    textureScale: number
+  ): void {
+    if (points.length < 3) return;
+
+    const context = this.fogContext;
+    context.save();
+    context.beginPath();
+    context.moveTo(points[0].x * textureScale, points[0].y * textureScale);
+    for (let index = 1; index < points.length; index += 1) {
+      context.lineTo(points[index].x * textureScale, points[index].y * textureScale);
+    }
+    context.closePath();
+    context.clip();
+
+    const scaledCenterX = centerX * textureScale;
+    const scaledCenterY = centerY * textureScale;
+    const scaledRadius = radius * textureScale;
+    const gradient = context.createRadialGradient(
+      scaledCenterX, scaledCenterY, scaledRadius * 0.12,
+      scaledCenterX, scaledCenterY, scaledRadius
+    );
+    gradient.addColorStop(0, "rgba(0, 0, 0, 0.98)");
+    gradient.addColorStop(0.88, `rgba(0, 0, 0, ${edgeAlpha})`);
+    gradient.addColorStop(1, "rgba(0, 0, 0, 0)");
+    context.fillStyle = gradient;
+    context.fillRect(
+      (centerX - radius) * textureScale,
+      (centerY - radius) * textureScale,
+      scaledRadius * 2,
+      scaledRadius * 2
+    );
+    context.restore();
   }
 
   private redrawFog(time: number): void {
@@ -452,8 +648,17 @@ export class ExploreScene extends Phaser.Scene {
     const textureScale = BALANCE.vision.textureScale;
     const width = this.fogTexture.width;
     const height = this.fogTexture.height;
-    const playerX = this.player.x * textureScale;
-    const playerY = this.player.y * textureScale;
+    const walls = this.getVisionWallBounds();
+    const ambientRadius = BALANCE.vision.explorer.ambientRadius;
+    const ambientPolygon = this.buildVisibilityPolygon(
+      this.player.x,
+      this.player.y,
+      ambientRadius,
+      0,
+      Math.PI * 2,
+      96,
+      walls
+    );
 
     context.save();
     context.setTransform(1, 0, 0, 1, 0, 0);
@@ -463,48 +668,26 @@ export class ExploreScene extends Phaser.Scene {
     context.fillStyle = `rgba(5, 6, 12, ${BALANCE.vision.darknessAlpha})`;
     context.fillRect(0, 0, width, height);
 
-    // Destination-out punches genuine transparent sight holes in the fog.
-    // The soft radial edge avoids an abrupt circular wall around the player.
+    // Only the ray-cast polygon inside the wall edges is erased from the fog.
     context.globalCompositeOperation = "destination-out";
-    const ambientRadius = BALANCE.vision.explorer.ambientRadius * textureScale;
-    const ambient = context.createRadialGradient(
-      playerX, playerY, ambientRadius * 0.12,
-      playerX, playerY, ambientRadius
+    this.eraseFogInsidePolygon(
+      ambientPolygon,
+      this.player.x,
+      this.player.y,
+      ambientRadius,
+      0.94,
+      textureScale
     );
-    ambient.addColorStop(0, "rgba(0, 0, 0, 0.98)");
-    ambient.addColorStop(0.72, "rgba(0, 0, 0, 0.94)");
-    ambient.addColorStop(1, "rgba(0, 0, 0, 0)");
-    context.fillStyle = ambient;
-    context.beginPath();
-    context.arc(playerX, playerY, ambientRadius, 0, Math.PI * 2);
-    context.fill();
 
     if (this.flashlightOn) {
-      const range = BALANCE.explorer.flashlightRange * textureScale;
-      const halfAngle = Phaser.Math.DegToRad(BALANCE.explorer.flashlightAngleDegrees / 2);
-      context.save();
-      context.beginPath();
-      context.moveTo(playerX, playerY);
-      for (let step = 0; step <= 32; step += 1) {
-        const ray = this.flashlightAngle - halfAngle + (step / 32) * halfAngle * 2;
-        context.lineTo(
-          playerX + Math.cos(ray) * range,
-          playerY + Math.sin(ray) * range
-        );
-      }
-      context.closePath();
-      context.clip();
-
-      const beam = context.createRadialGradient(
-        playerX, playerY, ambientRadius * 0.18,
-        playerX, playerY, range
+      this.eraseFogInsidePolygon(
+        this.flashlightVisibilityPolygon,
+        this.player.x,
+        this.player.y,
+        BALANCE.explorer.flashlightRange,
+        0.78,
+        textureScale
       );
-      beam.addColorStop(0, "rgba(0, 0, 0, 0.98)");
-      beam.addColorStop(0.88, "rgba(0, 0, 0, 0.96)");
-      beam.addColorStop(1, "rgba(0, 0, 0, 0.78)");
-      context.fillStyle = beam;
-      context.fillRect(0, 0, width, height);
-      context.restore();
     }
 
     context.restore();
@@ -520,7 +703,29 @@ export class ExploreScene extends Phaser.Scene {
     return difference <= Phaser.Math.DegToRad(BALANCE.explorer.flashlightAngleDegrees / 2);
   }
 
+  private isPointBlockedByWall(
+    targetX: number,
+    targetY: number,
+    walls: WallBounds[]
+  ): boolean {
+    const dx = targetX - this.player.x;
+    const dy = targetY - this.player.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance <= 1) return false;
+
+    const directionX = dx / distance;
+    const directionY = dy / distance;
+    for (const wall of walls) {
+      const hitDistance = this.rayDistanceToWall(
+        this.player.x, this.player.y, directionX, directionY, wall, distance
+      );
+      if (hitDistance < distance - 1) return true;
+    }
+    return false;
+  }
+
   private updateLootVisibility(): void {
+    const walls = this.getVisionWallBounds();
     for (const item of this.loot) {
       if (item.state !== "world") {
         item.sprite.setVisible(false);
@@ -531,14 +736,17 @@ export class ExploreScene extends Phaser.Scene {
         this.player.x, this.player.y, item.x, item.y
       );
       const closeEnough = distance <= BALANCE.vision.explorer.itemProximityRadius;
-      const illuminated = this.isInsideFlashlight(item.x, item.y);
+      const blockedByWall = this.isPointBlockedByWall(item.x, item.y, walls);
+      const illuminated = !blockedByWall && this.isInsideFlashlight(item.x, item.y);
 
-      // Once the beam has identified an item, it remains recognisable in the
-      // Explorer's small ambient vision radius, but not through distant fog.
+      // A wall blocks item recognition too; illumination on the other side of
+      // a wall cannot reveal the item through the fog.
       if (illuminated) item.lightRevealed = true;
       const withinLocalSight = distance <= BALANCE.vision.explorer.ambientRadius;
       item.sprite.setVisible(
-        closeEnough || (item.lightRevealed && (withinLocalSight || illuminated))
+        !blockedByWall && (
+          closeEnough || (item.lightRevealed && (withinLocalSight || illuminated))
+        )
       );
     }
   }
@@ -559,7 +767,7 @@ export class ExploreScene extends Phaser.Scene {
     let nearest: LootObject | null = null;
     let nearestDistance = 56;
     for (const item of this.loot) {
-      if (item.state !== "world") continue;
+      if (item.state !== "world" || !item.sprite.visible) continue;
       const distance = Phaser.Math.Distance.Between(this.player.x, this.player.y, item.x, item.y);
       if (distance < nearestDistance) {
         nearest = item;
@@ -752,12 +960,51 @@ export class ExploreScene extends Phaser.Scene {
       color: won ? "#e8d6ad" : "#c98a82",
       align: "center"
     }).setOrigin(0.5).setScrollFactor(0).setDepth(601);
-    this.add.text(centerX, centerY + 16, subtitle + "\nPress R to play again.", {
+    this.add.text(centerX, centerY + 4, subtitle, {
       fontFamily: "Arial, sans-serif",
       fontSize: "15px",
       color: "#d8ccba",
-      align: "center",
-      lineSpacing: 9
+      align: "center"
     }).setOrigin(0.5).setScrollFactor(0).setDepth(601);
+
+    const restartButton = this.add.rectangle(centerX, centerY + 68, 190, 42, 0x806342, 1)
+      .setStrokeStyle(1, 0xcbb48b)
+      .setScrollFactor(0)
+      .setDepth(602)
+      .setInteractive({ useHandCursor: true });
+    restartButton.on("pointerover", () => restartButton.setFillStyle(0xa4865e, 1));
+    restartButton.on("pointerout", () => restartButton.setFillStyle(0x806342, 1));
+    restartButton.on("pointerdown", () => this.restartRun());
+
+    this.add.text(centerX, centerY + 68, "RESTART  [R]", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "13px",
+      color: "#fff1d9",
+      letterSpacing: 2
+    })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(603)
+      .setInteractive({ useHandCursor: true })
+      .on("pointerdown", () => this.restartRun());
+  }
+
+  private handleSceneKeydown(event: KeyboardEvent): void {
+    if (!this.ended || event.code !== "KeyR") return;
+    event.preventDefault();
+    this.restartRun();
+  }
+
+  private restartRun(): void {
+    if (!this.ended) return;
+    this.scene.restart();
+  }
+
+  private handleSceneShutdown(): void {
+    this.input.keyboard?.off("keydown", this.handleSceneKeydown, this);
+    this.fogImage.destroy();
+    if (this.textures.exists(FOG_TEXTURE_KEY)) {
+      this.textures.remove(FOG_TEXTURE_KEY);
+    }
   }
 }
