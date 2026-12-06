@@ -6,7 +6,7 @@ A top-down 2D asymmetrical multiplayer horror game in development.
 
 The solo Explorer training run covers a 12-room, 4×3 mansion floor. Explore nine front-wing rooms, sell valuables at the van, unlock the three-room sealed wing, and recover both relics before time expires. Wall-clipped flashlight vision, fog, room discovery, stamina, item carrying/drop, and restart are implemented.
 
-The first networking slice supports four-letter room codes and up to three Explorers. The host simulates movement, validates pickups and drops, owns the shared loot state and wallet, handles van sales and gate-key purchases, and synchronizes round results. Explorer clients receive shared item ownership, money, gate state, and relic progress. Health is displayed in the HUD, but damage/downing/reviving and the playable Entity role are still future milestones.
+Online rooms support up to three Explorers and one Entity. Explorers share host-authoritative movement, pickups/drops, van sales, gate purchases, and round results. The Entity joins through its own menu option and sees an overhead room map with noise traces, temporary Echo Pulse marks, Influence, and Dread—but never live Explorer positions or inventory. Explorer HP/stamina bars stay screen-anchored; damage/downing/reviving and the Entity's full threat/upgrade toolkit are still future milestones.
 
 ## Run locally
 
@@ -23,9 +23,9 @@ Run regression tests with npm test. Create a production build with npm run build
 1. Open the game in one browser and choose **Create Online Room**.
 2. Share the four-letter code shown in the lobby.
 3. In a second browser or on another device, choose **Join Online Room**, type the code, and press Enter.
-4. Both players enter the mansion as Explorers. The host is authoritative for movement and wall collisions.
+4. The host enters as an Explorer. Guests can join as Explorers or as the Entity. The host remains authoritative for the match.
 
-Online interactions are host-authoritative: press E to pick up or deposit, G to drop, and B to buy the gate key at the van. Every Explorer sees the shared loot and team wallet. Peer-to-peer connections use PeerJS Cloud for signaling and may be blocked by some school, mobile, or corporate networks.
+Online Explorer interactions are host-authoritative: press E to pick up or deposit, G to drop, and B to buy the gate key at the van. Every Explorer sees the shared loot and team wallet. The Entity uses the overhead map and presses Space (or clicks Echo Pulse) to spend 30 Influence and briefly mark the loudest recent noise. Noise traces and short-lived Echo marks are not live player markers. Peer-to-peer connections use PeerJS Cloud for signaling and may be blocked by some school, mobile, or corporate networks.
 
 ## Controls
 
@@ -37,7 +37,7 @@ Online interactions are host-authoritative: press E to pick up or deposit, G to 
 - E: pick up an item or return it to the van.
 - G: drop the item you are carrying.
 - B: buy the gate key at the van.
-- M: map.
+- M: map (Explorer).\n- Space: Echo Pulse (Entity).
 - R: restart after the round ends.
 
 ## Assets
