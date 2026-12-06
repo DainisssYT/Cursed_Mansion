@@ -66,6 +66,8 @@ interface EntityWisp {
   id: string;
   x: number;
   y: number;
+  targetX: number;
+  targetY: number;
   expiresAt: number;
   lastHitAtByPlayer: Record<string, number>;
 }
@@ -1687,20 +1689,22 @@ export class ExploreScene extends Phaser.Scene {
 
     const target = findNearestWispNoise(this.noiseEvents, wisp.x, wisp.y, time);
     if (target) {
-      const walls = this.getVisionWallBounds();
-      const next = getWispNextPosition(
-        wisp.x,
-        wisp.y,
-        target.x,
-        target.y,
-        delta,
-        BALANCE.entity.wispSpeed,
-        (fromX, fromY, toX, toY) =>
-          isPointBlockedByWalls(fromX, fromY, toX, toY, walls)
-      );
-      wisp.x = next.x;
-      wisp.y = next.y;
+      wisp.targetX = target.x;
+      wisp.targetY = target.y;
     }
+    const walls = this.getVisionWallBounds();
+    const next = getWispNextPosition(
+      wisp.x,
+      wisp.y,
+      wisp.targetX,
+      wisp.targetY,
+      delta,
+      BALANCE.entity.wispSpeed,
+      (fromX, fromY, toX, toY) =>
+        isPointBlockedByWalls(fromX, fromY, toX, toY, walls)
+    );
+    wisp.x = next.x;
+    wisp.y = next.y;
 
     const attackIfClose = (
       playerId: string,
@@ -1713,9 +1717,10 @@ export class ExploreScene extends Phaser.Scene {
       if (lifeState !== LIFE_STATES.ALIVE) return;
       if (Phaser.Math.Distance.Between(wisp.x, wisp.y, x, y) > BALANCE.entity.wispTouchRadius) return;
       if (isPointBlockedByWalls(wisp.x, wisp.y, x, y, this.getVisionWallBounds())) return;
-      if (!canWispHit(wisp, playerId, time, BALANCE.entity.wispHitCooldownMs)) return;
+      const currentWisp = this.entityWisp;
+      if (!currentWisp || !canWispHit(currentWisp, playerId, time, BALANCE.entity.wispHitCooldownMs)) return;
 
-      this.entityWisp = recordWispHit(wisp, playerId, time);
+      this.entityWisp = recordWispHit(currentWisp, playerId, time);
       applyDamage();
       applyStun();
     };
