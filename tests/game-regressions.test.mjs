@@ -15,6 +15,7 @@ import { PeerRoom } from "../src/net/peerRoom.js";
 import { canSprint, updateStamina } from "../src/game/stamina.js";
 import { restartSceneIfEnded } from "../src/game/runLifecycle.js";
 import { getPressedNetworkActions } from "../src/game/networkActions.js";
+import { getEchoPulseTarget } from "../src/game/entitySignals.js";
 import { claimLoot, dropLoot, secureLoot } from "../src/game/teamLoot.js";
 import { getDropPosition } from "../src/game/lootDrop.js";
 import {
@@ -680,4 +681,113 @@ test("Explorer HUD stays screen-anchored and shows HP and stamina bars", async (
   assert.ok(source.includes("private layoutHud(width: number, height: number): void"));
   assert.ok(source.includes("this.layoutHud(size.width, size.height)"));
   assert.ok(source.includes("this.drawHudBars(panelWidth, 10, 10)"));
+});
+
+
+test("Entity Echo Pulse selects the strongest active noise trace, then the newest", () => {
+  const traces = [
+    { x: 10, y: 20, intensity: 1, createdAt: 90, expiresAt: 200 },
+    { x: 30, y: 40, intensity: 3, createdAt: 80, expiresAt: 200 },
+    { x: 50, y: 60, intensity: 3, createdAt: 95, expiresAt: 200 },
+    { x: 70, y: 80, intensity: 5, createdAt: 70, expiresAt: 99 }
+  ];
+
+  assert.deepEqual(getEchoPulseTarget(traces, 100), {
+    x: 50, y: 60, intensity: 3, createdAt: 95, expiresAt: 200
+  });
+  assert.equal(getEchoPulseTarget(traces, 250), null);
+  assert.equal(getEchoPulseTarget(null, 100), null);
+});
+
+test("Entity Echo Pulse is a sequenced network input and not a client-supplied target", async () => {
+  const protocol = await readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8");
+  assert.ok(protocol.includes('"entityPulse"'));
+  const pulse = createInputMessage(9, { entityPulse: true });
+  assert.equal(pulse.keys.entityPulse, true);
+  assert.equal(isValidInputMessage(pulse), true);
+  assert.equal(isValidInputMessage({ ...pulse, x: 500, y: 300 }), false);
+  assert.deepEqual(getPressedNetworkActions(pulse.keys, {}).entityPulse, true);
+  assert.deepEqual(getPressedNetworkActions(pulse.keys, pulse.keys).entityPulse, false);
+});
+
+test("Entity snapshots contain noise, temporary marks and resources but no Explorer state", () => {
+  const snapshot = createRoleFilteredSnapshot({
+    sequence: 14,
+    serverTime: 5000,
+    remainingMs: 200_000,
+    rooms: ROOMS,
+    players: [{ id: "explorer-1", x: 120, y: 200, health: 100 }],
+    loot: [{ id: "relic", x: 800, y: 700, state: "carried" }],
+    teamMoney: 500,
+    gateUnlocked: true,
+    gameEnded: false,
+    noiseDots: [{ id: "noise", x: 180, y: 230, intensity: 3, expiresAt: 5800 }],
+    temporarySpots: [{ id: "echo-1", x: 180, y: 230, expiresAt: 8000 }],
+    entityResources: { influence: 72, influenceCap: 100, dread: 4 }
+  }, ROLES.ENTITY);
+
+  assert.equal(snapshot.rooms.length, ROOMS.length);
+  assert.deepEqual(snapshot.noiseDots, [
+    { id: "noise", x: 180, y: 230, intensity: 3, expiresAt: 5800 }
+  ]);
+  assert.deepEqual(snapshot.temporarySpots, [
+    { id: "echo-1", x: 180, y: 230, expiresAt: 8000 }
+  ]);
+  assert.deepEqual(snapshot.entityResources, { influence: 72, influenceCap: 100, dread: 4 });
+  for (const hidden of ["players", "loot", "teamMoney", "gateUnlocked", "gameEnded", "discoveredRooms"]) {
+    assert.equal(hidden in snapshot, false, hidden + " must never be sent to Entity");
+  }
+});
+
+test("Entity can be joined from the menu and routes into a separate overhead scene", async () => {
+  const [menu, lobby, main, entity] = await Promise.all([
+    readFile(new URL("../src/client/scenes/MenuScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/NetworkLobbyScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/main.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8")
+  ]);
+
+  assert.ok(menu.includes('"JOIN AS ENTITY"'));
+  assert.ok(menu.includes('this.startNetworkLobby("join-entity")'));
+  assert.ok(lobby.includes('role: this.mode === "join-entity" ? "entity" : "explorer"'));
+  assert.ok(lobby.includes('this.mode === "join-entity" ? "EntityScene" : "ExploreScene"'));
+  assert.ok(main.includes("import { EntityScene }"));
+  assert.ok(main.includes("ExploreScene, EntityScene"));
+  assert.ok(entity.includes('super("EntityScene")'));
+});
+
+test("Entity view renders the mansion map and noise traces without reading any player coordinates", async () => {
+  const source = await readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("ROOMS.map"));
+  assert.ok(source.includes("noiseDots"));
+  assert.ok(source.includes("temporarySpots"));
+  assert.ok(source.includes("private drawSignals(time: number): void"));
+  assert.ok(source.includes("OVERHEAD MAP  ·  NOISE TRACES ONLY"));
+  assert.ok(source.includes("private influence = BALANCE.entity.startingInfluence") === false);
+  assert.ok(!source.includes("snapshot.players"));
+  assert.ok(!source.includes("snapshot.loot"));
+  assert.ok(!source.includes("player.x"));
+});
+
+test("host treats Entity as a separate role, not an Explorer movement sprite", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes('input.role === "entity"'));
+  assert.ok(source.includes("if (pressed.entityPulse) this.activateEntityPulse()"));
+  assert.ok(source.includes('const explorers = roster.filter((player) => player.role === "explorer")'));
+  assert.ok(source.includes("entityResources:"));
+  assert.ok(source.includes("temporarySpots: this.entityTemporarySpots.map"));
+  assert.ok(source.includes("getEchoPulseTarget(this.noiseEvents, now)"));
+});
+
+test("Entity resource regeneration and Echo Pulse costs come from balance data", async () => {
+  const [balance, scene] = await Promise.all([
+    readFile(new URL("../src/data/gameData.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8")
+  ]);
+  assert.ok(balance.includes("influenceRegenPerSecond: 2"));
+  assert.ok(balance.includes("echoPulseCost: 30"));
+  assert.ok(balance.includes("echoPulseDurationMs: 3000"));
+  assert.ok(balance.includes("dreadGainIntervalMs: 30000"));
+  assert.ok(scene.includes("this.entityInfluence + BALANCE.entity.influenceRegenPerSecond * delta / 1000"));
+  assert.ok(scene.includes("this.entityInfluence -= BALANCE.entity.echoPulseCost"));
 });
