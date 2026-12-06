@@ -100,7 +100,7 @@ export class ExploreScene extends Phaser.Scene {
   private hudStaminaText!: Phaser.GameObjects.Text;
   private hudPanel!: Phaser.GameObjects.Graphics;
   private hudBars!: Phaser.GameObjects.Graphics;
-  private health = BALANCE.explorer.maxHealth;
+  private health: number = BALANCE.explorer.maxHealth;
   private lifeState: "alive" | "downed" | "respawning" = LIFE_STATES.ALIVE;
   private downedMsRemaining = 0;
   private respawnMsRemaining = 0;
@@ -1609,7 +1609,7 @@ export class ExploreScene extends Phaser.Scene {
 
   private broadcastNetworkSnapshot(time: number): void {
     if (!this.networkRoom || this.networkMode !== "host") return;
-    const players = [{
+    const players: Array<Record<string, unknown>> = [{
       id: this.networkRoom.localPlayer.id,
       name: this.networkRoom.localPlayer.displayName,
       x: this.player.x,
