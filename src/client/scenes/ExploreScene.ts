@@ -12,6 +12,7 @@ import { getDropPosition } from "../../game/lootDrop.js";
 import { getPressedNetworkActions } from "../../game/networkActions.js";
 import { getEchoPulseTarget } from "../../game/entitySignals.js";
 import { canWispHit, createWispState, findNearestWispNoise, getWispNextPosition, recordWispHit } from "../../game/wisp.js";
+import { getHauntedFurnitureLane, isWithinHauntedFurnitureSweep } from "../../game/hauntedFurniture.js";
 import { claimLoot, dropLoot, secureLoot } from "../../game/teamLoot.js";
 import {
   LIFE_STATES,
@@ -70,6 +71,21 @@ interface EntityWisp {
   targetY: number;
   expiresAt: number;
   lastHitAtByPlayer: Record<string, number>;
+}
+
+interface HauntedFurnitureAttack {
+  id: string;
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  length: number;
+  width: number;
+  warningEndsAt: number;
+  chargeEndsAt: number;
+  expiresAt: number;
+  previousDistance: number;
+  hitPlayerIds: string[];
 }
 
 interface NetworkRemotePlayer {
@@ -167,6 +183,10 @@ export class ExploreScene extends Phaser.Scene {
   private wispGraphic!: Phaser.GameObjects.Graphics;
   private nextWispReadyAt = 0;
   private nextWispId = 0;
+  private hauntedFurnitureAttack: HauntedFurnitureAttack | null = null;
+  private hauntedFurnitureGraphic!: Phaser.GameObjects.Graphics;
+  private nextFurnitureReadyAt = 0;
+  private nextFurnitureId = 0;
 
   private readonly worldWidth = BALANCE.world.columns * BALANCE.world.roomWidth;
   private readonly worldHeight = BALANCE.world.rows * BALANCE.world.roomHeight + BALANCE.world.outsideHeight;
@@ -264,6 +284,9 @@ export class ExploreScene extends Phaser.Scene {
     this.entityWisp = null;
     this.nextWispReadyAt = 0;
     this.nextWispId = 0;
+    this.hauntedFurnitureAttack = null;
+    this.nextFurnitureReadyAt = 0;
+    this.nextFurnitureId = 0;
   }
 
   create(data: ExploreSceneData = {}): void {
@@ -334,6 +357,7 @@ export class ExploreScene extends Phaser.Scene {
       .setDepth(40);
     this.flashlightGraphic = this.add.graphics().setDepth(41);
     this.wispGraphic = this.add.graphics().setDepth(59);
+    this.hauntedFurnitureGraphic = this.add.graphics().setDepth(58);
     this.updateFlashlight();
     this.redrawFog(0);
 
@@ -411,6 +435,7 @@ export class ExploreScene extends Phaser.Scene {
       this.updateHostRemotePlayers(time, delta);
       this.updateEntityResources(time, delta);
       this.updateEntityWisp(time, delta);
+      this.updateHauntedFurnitureAttack(time);
       this.entityTemporarySpots = this.entityTemporarySpots.filter((spot) => spot.expiresAt > time);
       if (time >= this.nextNetworkSnapshotAt) {
         this.nextNetworkSnapshotAt = time + 1000 / 15;
@@ -423,6 +448,7 @@ export class ExploreScene extends Phaser.Scene {
     this.updateFlashlight();
     this.updateNetworkPlayerVisibility();
     this.updateEntityWispGraphic(time);
+    this.updateHauntedFurnitureGraphic(time);
     this.redrawFog(time);
     this.updateLootVisibility();
     this.revealCurrentRoom();
@@ -980,6 +1006,7 @@ export class ExploreScene extends Phaser.Scene {
           this.entityInputKeys = input.keys;
           if (pressed.entityPulse) this.activateEntityPulse();
           if (pressed.summonWisp) this.activateEntityWisp();
+          if (pressed.hauntFurniture) this.activateHauntedFurniture();
           return;
         }
         if (input.role !== "explorer") return;
@@ -1745,6 +1772,169 @@ export class ExploreScene extends Phaser.Scene {
         () => this.applyRemoteStun(remote, BALANCE.entity.wispStunMs)
       );
     }
+  }
+
+  private activateHauntedFurniture(): void {
+    if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;
+    const now = this.time.now;
+    if (this.entityDread < BALANCE.entity.hauntedFurnitureUnlockDread) return;
+    if (now < this.nextFurnitureReadyAt) return;
+    if (this.hauntedFurnitureAttack && this.hauntedFurnitureAttack.expiresAt > now) return;
+    if (this.entityInfluence < BALANCE.entity.hauntedFurnitureInfluenceCost) return;
+
+    const noise = getEchoPulseTarget(this.noiseEvents, now);
+    if (!noise) return;
+
+    // Each room's centre table is a valid furniture anchor. The Entity chooses
+    // the anchor nearest a noise trace, not a live Explorer position.
+    let furniture = { x: this.worldWidth / 2, y: this.worldHeight / 2 };
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    for (const room of ROOMS) {
+      const candidate = {
+        x: (room.column + 0.5) * BALANCE.world.roomWidth,
+        y: (room.row + 0.5) * BALANCE.world.roomHeight
+      };
+      const distance = Phaser.Math.Distance.Between(candidate.x, candidate.y, noise.x, noise.y);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        furniture = candidate;
+      }
+    }
+
+    const lane = getHauntedFurnitureLane(
+      furniture,
+      noise,
+      BALANCE.entity.hauntedFurnitureLength,
+      BALANCE.entity.hauntedFurnitureLaneWidth
+    );
+    if (!lane) return;
+
+    this.entityInfluence -= BALANCE.entity.hauntedFurnitureInfluenceCost;
+    this.nextFurnitureReadyAt = now + BALANCE.entity.hauntedFurnitureCooldownMs;
+    const warningEndsAt = now + BALANCE.entity.hauntedFurnitureWarningMs;
+    const chargeEndsAt = warningEndsAt +
+      lane.length / BALANCE.entity.hauntedFurnitureChargeSpeed * 1000;
+
+    this.hauntedFurnitureAttack = {
+      id: "haunt-" + (++this.nextFurnitureId),
+      ...lane,
+      warningEndsAt,
+      chargeEndsAt,
+      expiresAt: chargeEndsAt + 450,
+      previousDistance: 0,
+      hitPlayerIds: []
+    };
+  }
+
+  private updateHauntedFurnitureAttack(time: number): void {
+    const attack = this.hauntedFurnitureAttack;
+    if (!attack) return;
+    if (time >= attack.expiresAt) {
+      this.hauntedFurnitureAttack = null;
+      return;
+    }
+    if (time < attack.warningEndsAt) return;
+
+    const currentDistance = Math.min(
+      attack.length,
+      Math.max(0, (time - attack.warningEndsAt) * BALANCE.entity.hauntedFurnitureChargeSpeed / 1000)
+    );
+    if (currentDistance <= attack.previousDistance) return;
+
+    const walls = this.getVisionWallBounds();
+    const tryHit = (
+      playerId: string,
+      x: number,
+      y: number,
+      lifeState: string,
+      applyDamage: () => boolean,
+      applyKnockback: () => void
+    ) => {
+      if (lifeState !== LIFE_STATES.ALIVE || attack.hitPlayerIds.includes(playerId)) return;
+      if (!isWithinHauntedFurnitureSweep(
+        { x, y }, attack, attack.previousDistance, currentDistance
+      )) return;
+      // Furniture cannot strike through a wall even if the lane itself crosses it.
+      if (isPointBlockedByWalls(attack.x, attack.y, x, y, walls)) return;
+      if (!applyDamage()) return;
+
+      attack.hitPlayerIds.push(playerId);
+      applyKnockback();
+    };
+
+    const knockback = (x: number, y: number, moveTo: (x: number, y: number) => void) => {
+      const targetX = x + attack.dx * BALANCE.entity.hauntedFurnitureKnockback;
+      const targetY = y + attack.dy * BALANCE.entity.hauntedFurnitureKnockback;
+      if (!isPointBlockedByWalls(x, y, targetX, targetY, walls)) moveTo(targetX, targetY);
+    };
+
+    tryHit(
+      this.localExplorerId(),
+      this.player.x,
+      this.player.y,
+      this.lifeState,
+      () => this.applyLocalDamage(BALANCE.entity.hauntedFurnitureDamage, "haunted furniture"),
+      () => knockback(this.player.x, this.player.y, (x, y) => this.player.setPosition(x, y))
+    );
+
+    for (const remote of this.remotePlayers.values()) {
+      tryHit(
+        remote.id,
+        remote.sprite.x,
+        remote.sprite.y,
+        remote.lifeState,
+        () => this.applyRemoteDamage(remote, BALANCE.entity.hauntedFurnitureDamage, "haunted furniture"),
+        () => knockback(remote.sprite.x, remote.sprite.y, (x, y) => remote.sprite.setPosition(x, y))
+      );
+    }
+
+    attack.previousDistance = currentDistance;
+  }
+
+  private updateHauntedFurnitureGraphic(time: number): void {
+    if (!this.hauntedFurnitureGraphic) return;
+    const graphics = this.hauntedFurnitureGraphic;
+    graphics.clear();
+    const attack = this.hauntedFurnitureAttack;
+    if (!attack || time >= attack.expiresAt) return;
+
+    const warning = time < attack.warningEndsAt;
+    const distance = warning
+      ? attack.length
+      : Math.min(
+          attack.length,
+          Math.max(0, (time - attack.warningEndsAt) * BALANCE.entity.hauntedFurnitureChargeSpeed / 1000)
+        );
+
+    if (attack.dx !== 0) {
+      const startX = attack.dx > 0 ? attack.x : attack.x - distance;
+      graphics.fillStyle(0xb24e4b, warning ? 0.13 : 0.12);
+      graphics.fillRect(startX, attack.y - attack.width / 2, distance, attack.width);
+      graphics.lineStyle(2, 0xd56c62, warning ? 0.8 : 0.5);
+      graphics.strokeRect(startX, attack.y - attack.width / 2, distance, attack.width);
+      if (!warning) {
+        const frontX = attack.x + attack.dx * distance;
+        graphics.fillStyle(0xe5a08a, 0.85);
+        graphics.fillRect(frontX - 7, attack.y - attack.width / 2 - 4, 14, attack.width + 8);
+      }
+    } else {
+      const startY = attack.dy > 0 ? attack.y : attack.y - distance;
+      graphics.fillStyle(0xb24e4b, warning ? 0.13 : 0.12);
+      graphics.fillRect(attack.x - attack.width / 2, startY, attack.width, distance);
+      graphics.lineStyle(2, 0xd56c62, warning ? 0.8 : 0.5);
+      graphics.strokeRect(attack.x - attack.width / 2, startY, attack.width, distance);
+      if (!warning) {
+        const frontY = attack.y + attack.dy * distance;
+        graphics.fillStyle(0xe5a08a, 0.85);
+        graphics.fillRect(attack.x - attack.width / 2 - 4, frontY - 7, attack.width + 8, 14);
+      }
+    }
+
+    const pulse = 0.68 + Math.sin(time / 90) * 0.24;
+    graphics.lineStyle(3, 0xe7b56e, warning ? pulse : 0.65);
+    graphics.strokeCircle(attack.x, attack.y, warning ? 16 + Math.sin(time / 120) * 3 : 10);
+    graphics.fillStyle(0x483a35, 0.95);
+    graphics.fillCircle(attack.x, attack.y, 7);
   }
 
   private updateEntityWispGraphic(time: number): void {
