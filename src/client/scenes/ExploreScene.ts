@@ -6,6 +6,8 @@ import {
   castRayToWall,
   isPointBlockedByWalls
 } from "../../game/visibility.js";
+import { canSprint, updateStamina } from "../../game/stamina.js";
+import { restartSceneIfEnded } from "../../game/runLifecycle.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
 
 const FOG_TEXTURE_KEY = "explorer-vision-fog";
@@ -59,7 +61,9 @@ export class ExploreScene extends Phaser.Scene {
   private gateUnlocked = false;
   private money = 0;
   private stamina = 100;
+  private sprintLocked = false;
   private carried: LootObject | null = null;
+  private restarting = false;
   private exploredRooms = new Set<number>();
   private noiseEvents: NoiseEvent[] = [];
   private remainingMs = BALANCE.round.durationSeconds * 1000;
@@ -117,7 +121,34 @@ export class ExploreScene extends Phaser.Scene {
     this.load.audio("coins", base + "assets/kenney/demo-extras/audio/handleCoins.ogg");
   }
 
+  private resetRunState(): void {
+    this.gateParts = [];
+    this.loot = [];
+    this.flashlightVisibilityPolygon = [];
+    this.nextFogRefreshAt = 0;
+    this.flashlightAngle = 0;
+    this.mapOpen = false;
+    this.flashlightOn = true;
+    this.gateUnlocked = false;
+    this.money = 0;
+    this.stamina = 100;
+    this.sprintLocked = false;
+    this.carried = null;
+    this.exploredRooms = new Set<number>();
+    this.noiseEvents = [];
+    this.remainingMs = BALANCE.round.durationSeconds * 1000;
+    this.nextFootstepAt = 0;
+    this.nextNoiseAt = 0;
+    this.messageUntil = 0;
+    this.ended = false;
+    this.restarting = false;
+    this.lastMode = "Walking";
+  }
+
   create(): void {
+    // Phaser reuses this Scene instance on restart, so reset all run-owned
+    // state before rebuilding the world and HUD.
+    this.resetRunState();
     this.physics.world.setBounds(0, 0, this.worldWidth, this.worldHeight);
     this.walls = this.physics.add.staticGroup();
     this.drawEnvironment();
@@ -132,7 +163,8 @@ export class ExploreScene extends Phaser.Scene {
     this.physics.add.collider(this.player, this.walls);
 
     this.cameras.main.setBounds(0, 0, this.worldWidth, this.worldHeight);
-    this.cameras.main.startFollow(this.player, true, 0.09, 0.09);
+    this.cameras.main.setZoom(1.35);
+    this.cameras.main.startFollow(this.player, true, 0.13, 0.13);
 
     this.keys = this.input.keyboard!.addKeys({
       up: Phaser.Input.Keyboard.KeyCodes.W,
@@ -146,10 +178,10 @@ export class ExploreScene extends Phaser.Scene {
       sneak: Phaser.Input.Keyboard.KeyCodes.SHIFT,
       sprint: Phaser.Input.Keyboard.KeyCodes.C,
       interact: Phaser.Input.Keyboard.KeyCodes.E,
+      drop: Phaser.Input.Keyboard.KeyCodes.G,
       flashlight: Phaser.Input.Keyboard.KeyCodes.F,
       map: Phaser.Input.Keyboard.KeyCodes.M,
-      buy: Phaser.Input.Keyboard.KeyCodes.B,
-      restart: Phaser.Input.Keyboard.KeyCodes.R
+      buy: Phaser.Input.Keyboard.KeyCodes.B
     }) as Record<string, Phaser.Input.Keyboard.Key>;
     this.input.keyboard?.on("keydown", this.handleSceneKeydown, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleSceneShutdown, this);
@@ -222,10 +254,7 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
-    if (this.ended) {
-      if (Phaser.Input.Keyboard.JustDown(this.keys.restart)) this.restartRun();
-      return;
-    }
+    if (this.ended) return;
 
     this.updateMovement(time, delta);
     this.updateFlashlight();
@@ -468,7 +497,8 @@ export class ExploreScene extends Phaser.Scene {
 
     const moving = dx !== 0 || dy !== 0;
     const sneaking = this.keys.sneak.isDown;
-    const sprinting = !sneaking && this.keys.sprint.isDown && this.stamina > 0 && moving;
+    const sprintRequested = !sneaking && this.keys.sprint.isDown && moving;
+    const sprinting = canSprint(sprintRequested, this.stamina, this.sprintLocked);
     const speed = sneaking
       ? BALANCE.explorer.sneakSpeed
       : sprinting
@@ -484,11 +514,16 @@ export class ExploreScene extends Phaser.Scene {
       this.lastMode = "Resting";
     }
 
-    if (sprinting) {
-      this.stamina = Math.max(0, this.stamina - (delta / 1000 / BALANCE.explorer.staminaSeconds) * 100);
-    } else {
-      this.stamina = Math.min(100, this.stamina + (delta / 1000 / BALANCE.explorer.staminaRecoverySeconds) * 100);
-    }
+    const staminaState = updateStamina(
+      this.stamina,
+      this.sprintLocked,
+      sprinting,
+      delta,
+      BALANCE.explorer.staminaSeconds,
+      BALANCE.explorer.staminaRecoverySeconds
+    );
+    this.stamina = staminaState.stamina;
+    this.sprintLocked = staminaState.sprintLocked;
 
     if (moving) {
       const interval = sneaking ? BALANCE.audio.sneakStepMs : sprinting ? BALANCE.audio.sprintStepMs : BALANCE.audio.walkStepMs;
@@ -521,6 +556,7 @@ export class ExploreScene extends Phaser.Scene {
       this.refreshMap();
     }
     if (Phaser.Input.Keyboard.JustDown(this.keys.interact)) this.interact();
+    if (Phaser.Input.Keyboard.JustDown(this.keys.drop)) this.dropCarried();
     if (Phaser.Input.Keyboard.JustDown(this.keys.buy)) this.buyGateKey();
   }
 
@@ -741,9 +777,29 @@ export class ExploreScene extends Phaser.Scene {
     return isPointBlockedByWalls(this.player.x, this.player.y, targetX, targetY, walls);
   }
 
+  private updateCarriedLootVisual(): void {
+    if (!this.carried) return;
+    const item = this.carried;
+    const carryOffset = 14;
+    item.sprite
+      .setPosition(
+        this.player.x + Math.cos(this.flashlightAngle) * carryOffset + 2,
+        this.player.y + Math.sin(this.flashlightAngle) * carryOffset - 10
+      )
+      .setScale(item.kind === "relic" ? 0.56 : 0.5)
+      .setDepth(62)
+      .setAlpha(1)
+      .setVisible(true);
+  }
+
   private updateLootVisibility(): void {
     const walls = this.getVisionWallBounds();
     for (const item of this.loot) {
+      if (item.state === "carried") {
+        if (item === this.carried) this.updateCarriedLootVisual();
+        else item.sprite.setVisible(false);
+        continue;
+      }
       if (item.state !== "world") {
         item.sprite.setVisible(false);
         continue;
@@ -823,10 +879,37 @@ export class ExploreScene extends Phaser.Scene {
     }
 
     item.state = "carried";
-    item.sprite.setVisible(false);
     this.carried = item;
+    this.updateCarriedLootVisual();
     this.emitInteractionNoise(2);
     this.showMessage("Picked up: " + item.name + ". Bring it back to the van.", 2300);
+  }
+
+  private dropCarried(): void {
+    const item = this.carried;
+    if (!item) return;
+
+    const dropDistance = 26;
+    let dropX = this.player.x + Math.cos(this.flashlightAngle) * dropDistance;
+    let dropY = this.player.y + Math.sin(this.flashlightAngle) * dropDistance;
+    if (this.isPointBlockedByWall(dropX, dropY, this.getVisionWallBounds())) {
+      dropX = this.player.x;
+      dropY = this.player.y;
+    }
+
+    item.x = dropX;
+    item.y = dropY;
+    item.state = "world";
+    item.lightRevealed = false;
+    item.sprite
+      .setPosition(dropX, dropY)
+      .setScale(item.kind === "relic" ? 0.42 : 0.34)
+      .setDepth(25)
+      .setAlpha(0.95)
+      .setVisible(false);
+    this.carried = null;
+    this.emitInteractionNoise(1.2);
+    this.showMessage("Dropped: " + item.name + ".", 1500);
   }
 
   private depositCarried(): void {
@@ -899,13 +982,13 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private updateInteractionPrompt(): void {
-    let line = "WASD move  ·  SHIFT sneak  ·  C sprint  ·  F flashlight  ·  M map";
+    let line = "WASD move  ·  SHIFT sneak  ·  C sprint  ·  G drop  ·  F flashlight  ·  M map";
     if (this.isAtVan()) {
       line = this.carried
-        ? "E  Return " + this.carried.name + " to the van"
+        ? "E  Return " + this.carried.name + " to the van   ·   G  Drop"
         : "B  Buy the sealed-wing key ($" + BALANCE.round.gateKeyPrice + ")   ·   E  Van info";
     } else if (this.carried) {
-      line = "Return to the van with " + this.carried.name + "  ·  E to drop it off";
+      line = "G  Drop " + this.carried.name + "   ·   Return to the van";
     } else {
       const item = this.nearestLoot();
       if (item) line = "E  Pick up " + item.name + (item.kind === "valuable" ? "  ($" + item.value + ")" : "  ·  RELIC");
@@ -1026,20 +1109,18 @@ export class ExploreScene extends Phaser.Scene {
     })
       .setOrigin(0.5)
       .setScrollFactor(0)
-      .setDepth(603)
-      .setInteractive({ useHandCursor: true })
-      .on("pointerdown", () => this.restartRun());
+      .setDepth(603);
   }
 
   private handleSceneKeydown(event: KeyboardEvent): void {
-    if (!this.ended || event.code !== "KeyR") return;
+    if (!this.ended || this.restarting || event.code !== "KeyR") return;
     event.preventDefault();
     this.restartRun();
   }
 
   private restartRun(): void {
-    if (!this.ended) return;
-    this.scene.restart();
+    if (this.restarting) return;
+    this.restarting = restartSceneIfEnded(this.scene, this.ended);
   }
 
   private handleSceneShutdown(): void {
