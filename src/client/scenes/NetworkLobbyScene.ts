@@ -15,6 +15,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
   private joining = false;
   private launching = false;
   private pendingStart = false;
+  private lobbyClosed = false;
 
   constructor() {
     super("NetworkLobbyScene");
@@ -31,6 +32,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
 
   create(data: LobbySceneData = {}): void {
     this.mode = data.mode === "join" ? "join" : "host";
+    this.lobbyClosed = false;
     const centerX = this.scale.width / 2;
     const centerY = this.scale.height / 2;
 
@@ -119,7 +121,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
         }
       });
 
-      if (!this.sys.isActive()) {
+      if (this.lobbyClosed) {
         room.close();
         return;
       }
@@ -164,7 +166,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
     this.joining = true;
     this.statusText.setText("Connecting to " + this.roomCode + "...");
     try {
-      this.networkRoom = await PeerRoom.join({
+      const room = await PeerRoom.join({
         roomCode: this.roomCode,
         role: "explorer",
         displayName: "Guest Explorer",
@@ -174,6 +176,11 @@ export class NetworkLobbyScene extends Phaser.Scene {
           }
         }
       });
+      if (this.lobbyClosed) {
+        room.close();
+        return;
+      }
+      this.networkRoom = room;
       this.startOnlineGame();
     } catch (error) {
       this.joining = false;
@@ -195,11 +202,13 @@ export class NetworkLobbyScene extends Phaser.Scene {
   }
 
   private backToMenu(): void {
+    this.lobbyClosed = true;
     this.networkRoom?.close();
     this.scene.start("MenuScene");
   }
 
   private handleShutdown(): void {
+    this.lobbyClosed = true;
     this.input.keyboard?.off("keydown", this.handleJoinKeydown, this);
     if (!this.launching) this.networkRoom?.close();
   }
