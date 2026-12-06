@@ -308,7 +308,11 @@ export class ExploreScene extends Phaser.Scene {
       this.layoutHud(size.width, size.height);
       this.prompt.setPosition(size.width / 2, size.height - 36);
       this.message.setPosition(size.width / 2, size.height * 0.23);
-      this.mapLabel.setPosition(size.width - 150, 18);
+      if (size.width < 430) {
+        this.mapLabel.setPosition(size.width - 14, size.height - 82).setOrigin(1, 0);
+      } else {
+        this.mapLabel.setPosition(size.width - 150, 18).setOrigin(0, 0);
+      }
     });
 
     this.setupNetworkRoom();
@@ -1607,8 +1611,8 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private layoutHud(width: number, height: number): void {
-    const compact = width < 430;
-    const panelWidth = Math.max(210, Math.min(compact ? width - 20 : 284, width - 20));
+    const compact = width < 600;
+    const panelWidth = Math.min(width - 20, compact ? 220 : 284);
     const panelHeight = 142;
     const x = 10;
     const y = 10;
@@ -1629,7 +1633,7 @@ export class ExploreScene extends Phaser.Scene {
 
   private drawHudBars(panelWidth: number, x: number, y: number): void {
     const barX = x + (panelWidth < 250 ? 80 : 90);
-    const barWidth = panelWidth - (barX - x) - 14;
+    const barWidth = Math.max(0, panelWidth - (barX - x) - 14);
     const barHeight = 8;
     this.hudBars.clear();
 
@@ -1668,7 +1672,7 @@ export class ExploreScene extends Phaser.Scene {
     );
     this.hudHealthText.setText("HP  " + Math.round(this.health) + "/100");
     this.hudStaminaText.setText("STAMINA  " + Math.round(this.stamina) + "%  ·  " + this.lastMode.toUpperCase());
-    const panelWidth = Math.max(210, Math.min(this.scale.width < 430 ? this.scale.width - 20 : 284, this.scale.width - 20));
+    const panelWidth = Math.min(this.scale.width - 20, this.scale.width < 600 ? 220 : 284);
     this.drawHudBars(panelWidth, 10, 10);
   }
 
