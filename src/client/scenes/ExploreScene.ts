@@ -1925,7 +1925,7 @@ export class ExploreScene extends Phaser.Scene {
     const graphics = this.hauntedFurnitureGraphic;
     graphics.clear();
     const attack = this.hauntedFurnitureAttack;
-    if (!attack || time >= attack.expiresAt) return;
+    if (!attack || time >= attack.expiresAt || !this.player?.active) return;
 
     const warning = time < attack.warningEndsAt;
     const distance = warning
@@ -1934,36 +1934,69 @@ export class ExploreScene extends Phaser.Scene {
           attack.length,
           Math.max(0, (time - attack.warningEndsAt) * BALANCE.entity.hauntedFurnitureChargeSpeed / 1000)
         );
+    if (distance <= 0) return;
 
-    if (attack.dx !== 0) {
-      const startX = attack.dx > 0 ? attack.x : attack.x - distance;
+    const walls = this.getVisionWallBounds();
+    const isVisible = (x: number, y: number): boolean => {
+      if (isPointBlockedByWalls(this.player.x, this.player.y, x, y, walls)) return false;
+      const nearby = Phaser.Math.Distance.Between(this.player.x, this.player.y, x, y) <=
+        BALANCE.vision.explorer.ambientRadius;
+      return nearby || this.isInsideFlashlight(x, y);
+    };
+
+    // Draw the attack in short pieces, but only where this Explorer could
+    // actually see it. The underlying snapshot never grants room-wide vision.
+    const segmentLength = 12;
+    for (let offset = 0; offset < distance; offset += segmentLength) {
+      const length = Math.min(segmentLength, distance - offset);
+      const sampleDistance = offset + length / 2;
+      const sampleX = attack.x + attack.dx * sampleDistance;
+      const sampleY = attack.y + attack.dy * sampleDistance;
+      if (!isVisible(sampleX, sampleY)) continue;
+
       graphics.fillStyle(0xb24e4b, warning ? 0.13 : 0.12);
-      graphics.fillRect(startX, attack.y - attack.width / 2, distance, attack.width);
-      graphics.lineStyle(2, 0xd56c62, warning ? 0.8 : 0.5);
-      graphics.strokeRect(startX, attack.y - attack.width / 2, distance, attack.width);
-      if (!warning) {
-        const frontX = attack.x + attack.dx * distance;
-        graphics.fillStyle(0xe5a08a, 0.85);
-        graphics.fillRect(frontX - 7, attack.y - attack.width / 2 - 4, 14, attack.width + 8);
-      }
-    } else {
-      const startY = attack.dy > 0 ? attack.y : attack.y - distance;
-      graphics.fillStyle(0xb24e4b, warning ? 0.13 : 0.12);
-      graphics.fillRect(attack.x - attack.width / 2, startY, attack.width, distance);
-      graphics.lineStyle(2, 0xd56c62, warning ? 0.8 : 0.5);
-      graphics.strokeRect(attack.x - attack.width / 2, startY, attack.width, distance);
-      if (!warning) {
-        const frontY = attack.y + attack.dy * distance;
-        graphics.fillStyle(0xe5a08a, 0.85);
-        graphics.fillRect(attack.x - attack.width / 2 - 4, frontY - 7, attack.width + 8, 14);
+      if (attack.dx !== 0) {
+        const startX = attack.dx > 0
+          ? attack.x + offset
+          : attack.x - offset - length;
+        graphics.fillRect(startX, attack.y - attack.width / 2, length, attack.width);
+      } else {
+        const startY = attack.dy > 0
+          ? attack.y + offset
+          : attack.y - offset - length;
+        graphics.fillRect(attack.x - attack.width / 2, startY, attack.width, length);
       }
     }
 
-    const pulse = 0.68 + Math.sin(time / 90) * 0.24;
-    graphics.lineStyle(3, 0xe7b56e, warning ? pulse : 0.65);
-    graphics.strokeCircle(attack.x, attack.y, warning ? 16 + Math.sin(time / 120) * 3 : 10);
-    graphics.fillStyle(0x483a35, 0.95);
-    graphics.fillCircle(attack.x, attack.y, 7);
+    const frontDistance = warning ? 0 : distance;
+    const frontX = attack.x + attack.dx * frontDistance;
+    const frontY = attack.y + attack.dy * frontDistance;
+    if (isVisible(attack.x, attack.y)) {
+      const pulse = 0.68 + Math.sin(time / 90) * 0.24;
+      graphics.lineStyle(3, 0xe7b56e, warning ? pulse : 0.65);
+      graphics.strokeCircle(attack.x, attack.y, warning ? 16 + Math.sin(time / 120) * 3 : 10);
+      graphics.fillStyle(0x483a35, 0.95);
+      graphics.fillCircle(attack.x, attack.y, 7);
+    }
+
+    if (!warning && isVisible(frontX, frontY)) {
+      graphics.fillStyle(0xe5a08a, 0.85);
+      if (attack.dx !== 0) {
+        graphics.fillRect(
+          frontX - 7,
+          attack.y - attack.width / 2 - 4,
+          14,
+          attack.width + 8
+        );
+      } else {
+        graphics.fillRect(
+          attack.x - attack.width / 2 - 4,
+          frontY - 7,
+          attack.width + 8,
+          14
+        );
+      }
+    }
   }
 
   private updateEntityWispGraphic(time: number): void {
