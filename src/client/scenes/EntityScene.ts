@@ -32,6 +32,7 @@ export class EntityScene extends Phaser.Scene {
   private timeText!: Phaser.GameObjects.Text;
   private abilityText!: Phaser.GameObjects.Text;
   private wispText!: Phaser.GameObjects.Text;
+  private hauntText!: Phaser.GameObjects.Text;
   private statusText!: Phaser.GameObjects.Text;
   private roomLabels: Phaser.GameObjects.Text[] = [];
   private noiseDots: EntitySignal[] = [];
@@ -40,6 +41,7 @@ export class EntityScene extends Phaser.Scene {
   private influenceCap: number = BALANCE.entity.influenceCap;
   private dread = 0;
   private wispCooldownMsRemaining = 0;
+  private hauntedFurnitureCooldownMsRemaining = 0;
   private remainingMs = BALANCE.round.durationSeconds * 1000;
   private snapshotSequence = 0;
   private mapX = 0;
@@ -155,11 +157,22 @@ export class EntityScene extends Phaser.Scene {
       letterSpacing: 1
     }).setOrigin(1, 0).setScrollFactor(0).setDepth(41).setInteractive({ useHandCursor: true });
 
+    this.hauntText = this.addReadableText(0, 0, "F  ·  HAUNT FURNITURE  ·  30 INFLUENCE / 60 DREAD", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "11px",
+      color: "#f0d2b0",
+      backgroundColor: "#543d32",
+      padding: { x: 12, y: 8 },
+      letterSpacing: 1
+    }).setOrigin(1, 0).setScrollFactor(0).setDepth(41).setInteractive({ useHandCursor: true });
+
     this.abilityText.on("pointerdown", () => this.requestEchoPulse());
     this.wispText.on("pointerdown", () => this.requestSummonWisp());
+    this.hauntText.on("pointerdown", () => this.requestHauntedFurniture());
     this.keys = this.input.keyboard!.addKeys({
       pulse: Phaser.Input.Keyboard.KeyCodes.SPACE,
       summon: Phaser.Input.Keyboard.KeyCodes.Q,
+      haunt: Phaser.Input.Keyboard.KeyCodes.F,
       leave: Phaser.Input.Keyboard.KeyCodes.ESC
     }) as Record<string, Phaser.Input.Keyboard.Key>;
 
@@ -190,7 +203,8 @@ export class EntityScene extends Phaser.Scene {
     // or renders a live Explorer coordinate or an unrestricted world snapshot.
     this.networkRoom.sendInput({
       entityPulse: this.keys.pulse.isDown,
-      summonWisp: this.keys.summon.isDown
+      summonWisp: this.keys.summon.isDown,
+      hauntFurniture: this.keys.haunt.isDown
     });
     if (this.expeditionEnded) {
       this.statusText.setText("THE EXPEDITION HAS ENDED  ·  ESC TO LEAVE");
@@ -238,6 +252,9 @@ export class EntityScene extends Phaser.Scene {
       if (Number.isFinite(resources.dread)) this.dread = Math.max(0, Number(resources.dread));
       if (Number.isFinite(resources.wispCooldownMsRemaining)) {
         this.wispCooldownMsRemaining = Math.max(0, Number(resources.wispCooldownMsRemaining));
+      }
+      if (Number.isFinite(resources.hauntedFurnitureCooldownMsRemaining)) {
+        this.hauntedFurnitureCooldownMsRemaining = Math.max(0, Number(resources.hauntedFurnitureCooldownMsRemaining));
       }
     }
 
@@ -322,6 +339,7 @@ export class EntityScene extends Phaser.Scene {
 
     this.influenceText.setPosition(panelX + 14, panelY + 9);
     this.dreadText.setPosition(panelX + 14, panelY + 37);
+    this.hauntText.setPosition(width - 22, height - 134);
     this.abilityText.setPosition(width - 22, height - 88);
     this.wispText.setPosition(width - 22, height - 42);
     this.statusText.setPosition(22, height - 112);
@@ -388,6 +406,25 @@ export class EntityScene extends Phaser.Scene {
     } else {
       this.wispText.setText("Q  ·  SUMMON WISP  ·  " + BALANCE.entity.wispInfluenceCost + " INFLUENCE");
     }
+
+    if (this.dread < BALANCE.entity.hauntedFurnitureUnlockDread) {
+      this.hauntText.setText(
+        "F  ·  FURNITURE LOCKED  ·  " + BALANCE.entity.hauntedFurnitureUnlockDread + " DREAD"
+      );
+    } else if (this.hauntedFurnitureCooldownMsRemaining > 0) {
+      this.hauntText.setText(
+        "FURNITURE COOLDOWN  ·  " + Math.ceil(this.hauntedFurnitureCooldownMsRemaining / 1000) + "s"
+      );
+    } else if (this.influence < BALANCE.entity.hauntedFurnitureInfluenceCost) {
+      this.hauntText.setText(
+        "FURNITURE NEEDS  ·  " + BALANCE.entity.hauntedFurnitureInfluenceCost + " INFLUENCE"
+      );
+    } else {
+      this.hauntText.setText(
+        "F  ·  HAUNT FURNITURE  ·  " + BALANCE.entity.hauntedFurnitureInfluenceCost + " INFLUENCE"
+      );
+    }
+
     this.drawResourceBar(
       22 + 150,
       this.scale.height - 90 + 16,
@@ -421,6 +458,30 @@ export class EntityScene extends Phaser.Scene {
     }
     this.networkRoom.sendInput({ summonWisp: true });
     this.statusText.setText("Wisp summoned. It will follow recent noise and strike nearby Explorers.");
+  }
+
+  private requestHauntedFurniture(): void {
+    if (!this.networkRoom || this.leaving || this.expeditionEnded) return;
+    if (this.dread < BALANCE.entity.hauntedFurnitureUnlockDread) {
+      this.statusText.setText(
+        "Haunted furniture unlocks at " + BALANCE.entity.hauntedFurnitureUnlockDread + " Dread."
+      );
+      return;
+    }
+    if (this.hauntedFurnitureCooldownMsRemaining > 0) {
+      this.statusText.setText(
+        "Furniture cooldown: " + Math.ceil(this.hauntedFurnitureCooldownMsRemaining / 1000) + " seconds."
+      );
+      return;
+    }
+    if (this.influence < BALANCE.entity.hauntedFurnitureInfluenceCost) {
+      this.statusText.setText(
+        "Haunted furniture requires " + BALANCE.entity.hauntedFurnitureInfluenceCost + " Influence."
+      );
+      return;
+    }
+    this.networkRoom.sendInput({ hauntFurniture: true });
+    this.statusText.setText("A nearby table is charging toward a recent noise. Explorers have 1.2 seconds to react.");
   }
 
   private leaveRoom(): void {
