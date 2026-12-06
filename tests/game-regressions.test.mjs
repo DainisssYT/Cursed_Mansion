@@ -19,6 +19,15 @@ import { getEchoPulseTarget } from "../src/game/entitySignals.js";
 import { claimLoot, dropLoot, secureLoot } from "../src/game/teamLoot.js";
 import { getDropPosition } from "../src/game/lootDrop.js";
 import {
+  LIFE_STATES,
+  addStun,
+  createHealthState,
+  damageHealth,
+  healHealthState,
+  reviveHealthState,
+  tickHealthState
+} from "../src/game/health.js";
+import {
   assignAvailableRole,
   createInputMessage,
   createJoinMessage,
@@ -793,7 +802,8 @@ test("Entity resource regeneration and Echo Pulse costs come from balance data",
   assert.ok(balance.includes("influenceRegenPerSecond: 2"));
   assert.ok(balance.includes("echoPulseCost: 30"));
   assert.ok(balance.includes("echoPulseDurationMs: 3000"));
-  assert.ok(balance.includes("dreadGainIntervalMs: 30000"));
+  assert.ok(balance.includes("startingInfluence: 30"));
+  assert.ok(balance.includes("dreadGainIntervalMs: 5000"));
   assert.ok(scene.includes("this.entityInfluence + BALANCE.entity.influenceRegenPerSecond * delta / 1000"));
   assert.ok(scene.includes("this.entityInfluence -= BALANCE.entity.echoPulseCost"));
 });
@@ -872,4 +882,138 @@ test("Entity ability input reaches the host with Entity role and is not movement
 
   entity.close();
   host.close();
+});
+
+
+test("Explorer damage reduces HP and downs the player at zero", () => {
+  const rules = {
+    downedDurationMs: 40_000,
+    bleedoutRespawnDelayMs: 20_000,
+    bleedoutRespawnHealth: 50,
+    reviveHealth: 40,
+    reviveProtectionMs: 3_000
+  };
+  let state = createHealthState(100);
+
+  let hit = damageHealth(state, 30, rules);
+  state = hit.state;
+  assert.equal(hit.appliedDamage, 30);
+  assert.equal(hit.becameDowned, false);
+  assert.equal(state.health, 70);
+  assert.equal(state.lifeState, LIFE_STATES.ALIVE);
+
+  hit = damageHealth(state, 70, rules);
+  state = hit.state;
+  assert.equal(hit.appliedDamage, 70);
+  assert.equal(hit.becameDowned, true);
+  assert.equal(state.health, 0);
+  assert.equal(state.lifeState, LIFE_STATES.DOWNED);
+  assert.equal(state.downedMsRemaining, 40_000);
+});
+
+test("downed Explorer bleeds out after 40 seconds then respawns at 50 HP after 20 more seconds", () => {
+  const rules = {
+    downedDurationMs: 40_000,
+    bleedoutRespawnDelayMs: 20_000,
+    bleedoutRespawnHealth: 50,
+    reviveHealth: 40,
+    reviveProtectionMs: 3_000
+  };
+  const downed = damageHealth(createHealthState(100), 200, rules).state;
+
+  let tick = tickHealthState(downed, 39_999, rules);
+  assert.equal(tick.state.lifeState, LIFE_STATES.DOWNED);
+  assert.equal(tick.state.downedMsRemaining, 1);
+  assert.equal(tick.bledOut, false);
+
+  tick = tickHealthState(tick.state, 1, rules);
+  assert.equal(tick.bledOut, true);
+  assert.equal(tick.state.lifeState, LIFE_STATES.RESPAWNING);
+  assert.equal(tick.state.respawnMsRemaining, 20_000);
+
+  tick = tickHealthState(tick.state, 19_999, rules);
+  assert.equal(tick.respawned, false);
+  assert.equal(tick.state.lifeState, LIFE_STATES.RESPAWNING);
+
+  tick = tickHealthState(tick.state, 1, rules);
+  assert.equal(tick.respawned, true);
+  assert.equal(tick.state.lifeState, LIFE_STATES.ALIVE);
+  assert.equal(tick.state.health, 50);
+});
+
+test("teammate revive restores 40 HP and three seconds of damage protection", () => {
+  const rules = {
+    downedDurationMs: 40_000,
+    bleedoutRespawnDelayMs: 20_000,
+    bleedoutRespawnHealth: 50,
+    reviveHealth: 40,
+    reviveProtectionMs: 3_000
+  };
+  const downed = damageHealth(createHealthState(100), 100, rules).state;
+  const revived = reviveHealthState(downed, rules);
+
+  assert.equal(revived.lifeState, LIFE_STATES.ALIVE);
+  assert.equal(revived.health, 40);
+  assert.equal(revived.protectionMsRemaining, 3_000);
+  assert.equal(reviveHealthState(revived, rules), null);
+});
+
+test("revive protection blocks incoming damage until its timer expires", () => {
+  const rules = {
+    downedDurationMs: 40_000,
+    bleedoutRespawnDelayMs: 20_000,
+    bleedoutRespawnHealth: 50,
+    reviveHealth: 40,
+    reviveProtectionMs: 3_000
+  };
+  const revived = reviveHealthState(
+    damageHealth(createHealthState(100), 100, rules).state,
+    rules
+  );
+
+  const protectedHit = damageHealth(revived, 25, rules);
+  assert.equal(protectedHit.appliedDamage, 0);
+  assert.equal(protectedHit.state.health, 40);
+
+  const unprotected = tickHealthState(protectedHit.state, 3_000, rules).state;
+  const laterHit = damageHealth(unprotected, 25, rules);
+  assert.equal(laterHit.appliedDamage, 25);
+  assert.equal(laterHit.state.health, 15);
+});
+
+test("bandages and medkits heal only living Explorers and never revive a downed player", () => {
+  const rules = {
+    downedDurationMs: 40_000,
+    bleedoutRespawnDelayMs: 20_000,
+    bleedoutRespawnHealth: 50,
+    reviveHealth: 40,
+    reviveProtectionMs: 3_000
+  };
+  let state = damageHealth(createHealthState(100), 70, rules).state;
+  let heal = healHealthState(state, 60, 100);
+  assert.equal(heal.healed, 0);
+  assert.equal(heal.state.lifeState, LIFE_STATES.DOWNED);
+
+  state = createHealthState(100);
+  state.health = 60;
+  heal = healHealthState(state, 30, 100);
+  assert.equal(heal.healed, 30);
+  assert.equal(heal.state.health, 90);
+
+  heal = healHealthState(heal.state, 60, 100);
+  assert.equal(heal.healed, 10);
+  assert.equal(heal.state.health, 100);
+});
+
+test("Wisp stun time is tracked and reduced by the shared health timer", () => {
+  const stunned = addStun(createHealthState(100), 3_000);
+  assert.equal(stunned.stunMsRemaining, 3_000);
+  const tick = tickHealthState(stunned, 1_250, {
+    downedDurationMs: 40_000,
+    bleedoutRespawnDelayMs: 20_000,
+    bleedoutRespawnHealth: 50,
+    reviveHealth: 40,
+    reviveProtectionMs: 3_000
+  });
+  assert.equal(tick.state.stunMsRemaining, 1_750);
 });
