@@ -33,7 +33,7 @@ Online Explorer interactions are host-authoritative: press E to pick up or depos
 - Shift: sneak.
 - C: sprint (hold).
 - Mouse: aim flashlight.
-- F: flashlight on/off (Explorer) / Haunted Furniture (Entity).
+- F: flashlight on/off (Explorer).
 - E: pick up an item or return it to the van.
 - G: drop the item you are carrying.
 - B: buy the gate key at the van.
