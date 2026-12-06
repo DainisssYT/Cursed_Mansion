@@ -11,6 +11,7 @@ import { restartSceneIfEnded } from "../../game/runLifecycle.js";
 import { getDropPosition } from "../../game/lootDrop.js";
 import { getPressedNetworkActions } from "../../game/networkActions.js";
 import { getEchoPulseTarget } from "../../game/entitySignals.js";
+import { canWispHit, createWispState, getWispNextPosition, recordWispHit } from "../../game/wisp.js";
 import { claimLoot, dropLoot, secureLoot } from "../../game/teamLoot.js";
 import {
   LIFE_STATES,
@@ -1664,18 +1665,18 @@ export class ExploreScene extends Phaser.Scene {
 
     this.entityInfluence -= BALANCE.entity.wispInfluenceCost;
     this.nextWispReadyAt = now + BALANCE.entity.wispSummonCooldownMs;
-    this.entityWisp = {
-      id: "wisp-" + (++this.nextWispId),
-      x: spawn.x,
-      y: spawn.y,
-      expiresAt: now + BALANCE.entity.wispDurationMs,
-      lastHitAtByPlayer: {}
-    };
+    this.entityWisp = createWispState(
+      "wisp-" + (++this.nextWispId),
+      spawn.x,
+      spawn.y,
+      now,
+      BALANCE.entity.wispDurationMs
+    );
   }
 
   private updateEntityWisp(time: number, delta: number): void {
-    if (!this.entityWisp) return;
     const wisp = this.entityWisp;
+    if (!wisp) return;
     if (wisp.expiresAt <= time) {
       this.entityWisp = null;
       return;
@@ -1683,25 +1684,19 @@ export class ExploreScene extends Phaser.Scene {
 
     const target = getEchoPulseTarget(this.noiseEvents, time);
     if (target) {
-      const dx = target.x - wisp.x;
-      const dy = target.y - wisp.y;
-      const distance = Math.hypot(dx, dy);
-      if (distance > 1) {
-        const step = Math.min(distance, BALANCE.entity.wispSpeed * Math.max(0, delta) / 1000);
-        const nextX = wisp.x + (dx / distance) * step;
-        const nextY = wisp.y + (dy / distance) * step;
-        const walls = this.getVisionWallBounds();
-
-        if (!isPointBlockedByWalls(wisp.x, wisp.y, nextX, nextY, walls)) {
-          wisp.x = nextX;
-          wisp.y = nextY;
-        } else {
-          const canMoveX = !isPointBlockedByWalls(wisp.x, wisp.y, nextX, wisp.y, walls);
-          const canMoveY = !isPointBlockedByWalls(wisp.x, wisp.y, wisp.x, nextY, walls);
-          if (canMoveX) wisp.x = nextX;
-          if (canMoveY) wisp.y = nextY;
-        }
-      }
+      const walls = this.getVisionWallBounds();
+      const next = getWispNextPosition(
+        wisp.x,
+        wisp.y,
+        target.x,
+        target.y,
+        delta,
+        BALANCE.entity.wispSpeed,
+        (fromX, fromY, toX, toY) =>
+          isPointBlockedByWalls(fromX, fromY, toX, toY, walls)
+      );
+      wisp.x = next.x;
+      wisp.y = next.y;
     }
 
     const attackIfClose = (
@@ -1715,16 +1710,15 @@ export class ExploreScene extends Phaser.Scene {
       if (lifeState !== LIFE_STATES.ALIVE) return;
       if (Phaser.Math.Distance.Between(wisp.x, wisp.y, x, y) > BALANCE.entity.wispTouchRadius) return;
       if (isPointBlockedByWalls(wisp.x, wisp.y, x, y, this.getVisionWallBounds())) return;
-      if (time - (wisp.lastHitAtByPlayer[playerId] ?? Number.NEGATIVE_INFINITY) < BALANCE.entity.wispHitCooldownMs) return;
+      if (!canWispHit(this.entityWisp, playerId, time, BALANCE.entity.wispHitCooldownMs)) return;
 
-      wisp.lastHitAtByPlayer[playerId] = time;
+      this.entityWisp = recordWispHit(this.entityWisp!, playerId, time);
       applyDamage();
       applyStun();
     };
 
-    const localId = this.localExplorerId();
     attackIfClose(
-      localId,
+      this.localExplorerId(),
       this.player.x,
       this.player.y,
       this.lifeState,
