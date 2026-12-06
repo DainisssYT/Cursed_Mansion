@@ -68,6 +68,7 @@ export function createInputMessage(sequence, keys = {}) {
 export function isValidInputMessage(message) {
   if (!message || typeof message !== "object" || Array.isArray(message)) return false;
   if (message.version !== NETWORK_PROTOCOL_VERSION || message.type !== "input") return false;
+  if (Object.keys(message).some((key) => !["version", "type", "sequence", "keys"].includes(key))) return false;
   if (!Number.isSafeInteger(message.sequence) || message.sequence < 0) return false;
   if (!message.keys || typeof message.keys !== "object" || Array.isArray(message.keys)) return false;
 
@@ -83,6 +84,7 @@ export function isValidJoinMessage(message) {
     !Array.isArray(message) &&
     message.version === NETWORK_PROTOCOL_VERSION &&
     message.type === "join" &&
+    Object.keys(message).every((key) => ["version", "type", "role", "displayName"].includes(key)) &&
     isRole(message.role) &&
     typeof message.displayName === "string" &&
     message.displayName.length > 0 &&
