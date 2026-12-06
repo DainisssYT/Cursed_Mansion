@@ -680,7 +680,8 @@ export class ExploreScene extends Phaser.Scene {
 
     const sprite = remote.sprite as Phaser.Physics.Arcade.Sprite;
     if (state.lifeState === LIFE_STATES.RESPAWNING) {
-      sprite.setVelocity(0, 0).setVisible(false);
+      if (this.networkMode === "host") (sprite as Phaser.Physics.Arcade.Sprite).setVelocity(0, 0);
+      sprite.setVisible(false);
     } else {
       sprite.setVisible(true);
       if (state.lifeState === LIFE_STATES.DOWNED) sprite.setTint(0xaaa0a0);
@@ -1461,9 +1462,23 @@ export class ExploreScene extends Phaser.Scene {
       const x = Number(player.x);
       const y = Number(player.y);
       const carryingId = typeof player.carryingId === "string" ? player.carryingId : undefined;
+      const lifeState = player.lifeState === LIFE_STATES.DOWNED || player.lifeState === LIFE_STATES.RESPAWNING
+        ? player.lifeState
+        : LIFE_STATES.ALIVE;
+      const healthState: HealthState = {
+        health: Number.isFinite(player.health) ? Phaser.Math.Clamp(Number(player.health), 0, BALANCE.explorer.maxHealth) : BALANCE.explorer.maxHealth,
+        lifeState,
+        downedMsRemaining: Number.isFinite(player.downedMsRemaining) ? Math.max(0, Number(player.downedMsRemaining)) : 0,
+        respawnMsRemaining: Number.isFinite(player.respawnMsRemaining) ? Math.max(0, Number(player.respawnMsRemaining)) : 0,
+        protectionMsRemaining: Number.isFinite(player.protectionMsRemaining) ? Math.max(0, Number(player.protectionMsRemaining)) : 0,
+        stunMsRemaining: Number.isFinite(player.stunMsRemaining) ? Math.max(0, Number(player.stunMsRemaining)) : 0
+      };
+
       if (playerId === this.networkRoom.localPlayer.id) {
         this.localNetworkTarget = { x, y };
-        if (Number.isFinite(player.health)) this.health = Phaser.Math.Clamp(Number(player.health), 0, 100);
+        this.setLocalHealthState(healthState);
+        if (Number.isFinite(player.bandages)) this.bandages = Math.max(0, Math.floor(Number(player.bandages)));
+        if (Number.isFinite(player.medkits)) this.medkits = Math.max(0, Math.floor(Number(player.medkits)));
         if (Number.isFinite(player.stamina)) this.stamina = Number(player.stamina);
         this.carried = this.findLootById(carryingId);
         if (this.carried) this.carried.carrierId = playerId;
@@ -1476,7 +1491,9 @@ export class ExploreScene extends Phaser.Scene {
       remote.displayName = String(player.name ?? remote.displayName);
       remote.targetX = x;
       remote.targetY = y;
-      if (Number.isFinite(player.health)) remote.health = Number(player.health);
+      this.setRemoteHealthState(remote, healthState);
+      if (Number.isFinite(player.bandages)) remote.bandages = Math.max(0, Math.floor(Number(player.bandages)));
+      if (Number.isFinite(player.medkits)) remote.medkits = Math.max(0, Math.floor(Number(player.medkits)));
       if (Number.isFinite(player.stamina)) remote.stamina = Number(player.stamina);
       if (typeof player.status === "string") remote.lastMode = player.status;
       remote.carriedItemId = carryingId;
@@ -1522,7 +1539,11 @@ export class ExploreScene extends Phaser.Scene {
       );
       const blocked = this.isPointBlockedByWall(remote.sprite.x, remote.sprite.y, walls);
       const illuminated = this.isInsideFlashlight(remote.sprite.x, remote.sprite.y);
-      remote.sprite.setVisible(!blocked && (distance <= ambientRadius || illuminated));
+      remote.sprite.setVisible(
+        remote.lifeState !== LIFE_STATES.RESPAWNING &&
+        !blocked &&
+        (distance <= ambientRadius || illuminated)
+      );
     }
   }
 
