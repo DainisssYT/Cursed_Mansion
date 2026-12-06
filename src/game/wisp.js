@@ -60,3 +60,32 @@ export function recordWispHit(wisp, playerId, now) {
     }
   };
 }
+
+// Select the nearest currently active noise source. The Wisp only follows a
+// sound position; it never learns who or what produced that sound.
+export function findNearestWispNoise(noiseEvents, x, y, now) {
+  if (!Array.isArray(noiseEvents) || ![x, y, now].every(Number.isFinite)) return null;
+
+  let nearest = null;
+  let nearestDistanceSquared = Infinity;
+  for (const event of noiseEvents) {
+    if (!event || !Number.isFinite(event.x) || !Number.isFinite(event.y) ||
+        !Number.isFinite(event.expiresAt) || event.expiresAt <= now) continue;
+
+    const dx = event.x - x;
+    const dy = event.y - y;
+    const distanceSquared = dx * dx + dy * dy;
+    const intensity = Number.isFinite(event.intensity) ? event.intensity : 0;
+    const createdAt = Number.isFinite(event.createdAt) ? event.createdAt : 0;
+    if (
+      distanceSquared < nearestDistanceSquared ||
+      (distanceSquared === nearestDistanceSquared &&
+        (intensity > (nearest?.intensity ?? -Infinity) ||
+          (intensity === nearest?.intensity && createdAt > (nearest?.createdAt ?? -Infinity))))
+    ) {
+      nearestDistanceSquared = distanceSquared;
+      nearest = { x: event.x, y: event.y, intensity, createdAt, expiresAt: event.expiresAt };
+    }
+  }
+  return nearest;
+}
