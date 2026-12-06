@@ -79,7 +79,13 @@ export const BALANCE = {
     hauntedFurnitureLength: 240,
     hauntedFurnitureLaneWidth: 48,
     hauntedFurnitureDamage: 30,
-    hauntedFurnitureKnockback: 56
+    hauntedFurnitureKnockback: 56,
+    lingeringEchoCost: 30,
+    lingeringEchoNoiseMultiplier: 1.5,
+    wispHasteCost: 40,
+    wispHasteSpeedBonus: 30,
+    hauntReachCost: 35,
+    hauntReachLengthBonus: 80
   },
   audio: {
     footstepVolume: 0.1,
