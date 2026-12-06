@@ -653,6 +653,11 @@ export class ExploreScene extends Phaser.Scene {
     this.stunMsRemaining = state.stunMsRemaining;
 
     if (this.player?.active) {
+      const body = this.player.body as Phaser.Physics.Arcade.Body | undefined;
+      if (body) {
+        body.enable = this.lifeState !== LIFE_STATES.RESPAWNING;
+        if (!body.enable) body.stop();
+      }
       this.player.setVisible(this.lifeState !== LIFE_STATES.RESPAWNING);
       if (this.lifeState === LIFE_STATES.DOWNED) this.player.setTint(0xaaa0a0);
       else this.player.clearTint();
@@ -679,13 +684,27 @@ export class ExploreScene extends Phaser.Scene {
     remote.stunMsRemaining = state.stunMsRemaining;
 
     const sprite = remote.sprite as Phaser.Physics.Arcade.Sprite;
+    if (this.networkMode === "host" && sprite.body) {
+      sprite.body.enable = state.lifeState !== LIFE_STATES.RESPAWNING;
+      if (!sprite.body.enable) sprite.setVelocity(0, 0);
+    }
     if (state.lifeState === LIFE_STATES.RESPAWNING) {
-      if (this.networkMode === "host") (sprite as Phaser.Physics.Arcade.Sprite).setVelocity(0, 0);
       sprite.setVisible(false);
     } else {
       sprite.setVisible(true);
       if (state.lifeState === LIFE_STATES.DOWNED) sprite.setTint(0xaaa0a0);
-      else sprite.setTint(0x9bc6df);
+      else sprite.setTint(this.networkMode === "host" ? 0x9bc6df : 0xffffff);
+    }
+  }
+
+  private cancelMedicalChannelsForPlayer(playerId: string): void {
+    this.reviveChannels.delete(playerId);
+    this.bandageChannels.delete(playerId);
+    for (const [actorId, channel] of this.reviveChannels) {
+      if (channel.targetId === playerId) this.reviveChannels.delete(actorId);
+    }
+    for (const [actorId, channel] of this.bandageChannels) {
+      if (channel.targetId === playerId) this.bandageChannels.delete(actorId);
     }
   }
 
@@ -703,8 +722,7 @@ export class ExploreScene extends Phaser.Scene {
 
     if (result.becameDowned) {
       this.dropCarried();
-      this.bandageChannels.delete(this.networkRoom?.localPlayer.id ?? "solo");
-      this.reviveChannels.clear();
+      this.cancelMedicalChannelsForPlayer(this.localExplorerId());
       this.addEntityDread(BALANCE.entity.dreadOnExplorerDowned);
       this.emitInteractionNoise(4);
       this.showMessage("DOWNED! Crawl and wait for a teammate with a medkit.", 3200);
@@ -722,8 +740,7 @@ export class ExploreScene extends Phaser.Scene {
 
     if (result.becameDowned) {
       this.dropForRemotePlayer(remote);
-      this.bandageChannels.delete(remote.id);
-      this.reviveChannels.clear();
+      this.cancelMedicalChannelsForPlayer(remote.id);
       this.addEntityDread(BALANCE.entity.dreadOnExplorerDowned);
       this.emitNoiseAt(remote.sprite.x, remote.sprite.y, 4);
       this.showMessage(remote.displayName + " is down! Revive them with a medkit.", 3000);
@@ -979,6 +996,7 @@ export class ExploreScene extends Phaser.Scene {
     for (const [playerId, remote] of this.remotePlayers) {
       if (rosterIds.has(playerId)) continue;
       if (remote.carriedItemId) this.dropForRemotePlayer(remote);
+      this.cancelMedicalChannelsForPlayer(playerId);
       remote.sprite.destroy();
       this.remotePlayers.delete(playerId);
       this.remotePlayerInputs.delete(playerId);
@@ -1160,13 +1178,15 @@ export class ExploreScene extends Phaser.Scene {
 
     if (localId !== actorId && this.lifeState === LIFE_STATES.DOWNED) {
       const distance = Phaser.Math.Distance.Between(x, y, this.player.x, this.player.y);
-      if (distance <= BALANCE.explorer.reviveRange) nearest = { id: localId, distance };
+      const blocked = isPointBlockedByWalls(x, y, this.player.x, this.player.y, this.getVisionWallBounds());
+      if (distance <= BALANCE.explorer.reviveRange && !blocked) nearest = { id: localId, distance };
     }
 
     for (const remote of this.remotePlayers.values()) {
       if (remote.id === actorId || remote.lifeState !== LIFE_STATES.DOWNED) continue;
       const distance = Phaser.Math.Distance.Between(x, y, remote.sprite.x, remote.sprite.y);
-      if (distance > BALANCE.explorer.reviveRange) continue;
+      const blocked = isPointBlockedByWalls(x, y, remote.sprite.x, remote.sprite.y, this.getVisionWallBounds());
+      if (distance > BALANCE.explorer.reviveRange || blocked) continue;
       if (!nearest || distance < nearest.distance) nearest = { id: remote.id, distance };
     }
     return nearest;
@@ -1182,13 +1202,15 @@ export class ExploreScene extends Phaser.Scene {
 
     if (this.lifeState === LIFE_STATES.ALIVE && this.health < BALANCE.explorer.maxHealth) {
       const distance = Phaser.Math.Distance.Between(x, y, this.player.x, this.player.y);
-      if (distance <= BALANCE.explorer.bandageRange) nearest = { id: localId, distance };
+      const blocked = isPointBlockedByWalls(x, y, this.player.x, this.player.y, this.getVisionWallBounds());
+      if (distance <= BALANCE.explorer.bandageRange && !blocked) nearest = { id: localId, distance };
     }
 
     for (const remote of this.remotePlayers.values()) {
       if (remote.lifeState !== LIFE_STATES.ALIVE || remote.health >= BALANCE.explorer.maxHealth) continue;
       const distance = Phaser.Math.Distance.Between(x, y, remote.sprite.x, remote.sprite.y);
-      if (distance > BALANCE.explorer.bandageRange) continue;
+      const blocked = isPointBlockedByWalls(x, y, remote.sprite.x, remote.sprite.y, this.getVisionWallBounds());
+      if (distance > BALANCE.explorer.bandageRange || blocked) continue;
       if (!nearest || distance < nearest.distance) nearest = { id: remote.id, distance };
     }
     return nearest;
