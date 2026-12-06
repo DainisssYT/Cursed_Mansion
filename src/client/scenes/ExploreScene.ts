@@ -632,6 +632,165 @@ export class ExploreScene extends Phaser.Scene {
     });
   }
 
+  private localHealthState(): HealthState {
+    return {
+      health: this.health,
+      lifeState: this.lifeState,
+      downedMsRemaining: this.downedMsRemaining,
+      respawnMsRemaining: this.respawnMsRemaining,
+      protectionMsRemaining: this.protectionMsRemaining,
+      stunMsRemaining: this.stunMsRemaining
+    };
+  }
+
+  private setLocalHealthState(state: HealthState): void {
+    this.health = state.health;
+    this.lifeState = state.lifeState;
+    this.downedMsRemaining = state.downedMsRemaining;
+    this.respawnMsRemaining = state.respawnMsRemaining;
+    this.protectionMsRemaining = state.protectionMsRemaining;
+    this.stunMsRemaining = state.stunMsRemaining;
+
+    if (this.player?.active) {
+      this.player.setVisible(this.lifeState !== LIFE_STATES.RESPAWNING);
+      if (this.lifeState === LIFE_STATES.DOWNED) this.player.setTint(0xaaa0a0);
+      else this.player.clearTint();
+    }
+  }
+
+  private remoteHealthState(remote: NetworkRemotePlayer): HealthState {
+    return {
+      health: remote.health,
+      lifeState: remote.lifeState,
+      downedMsRemaining: remote.downedMsRemaining,
+      respawnMsRemaining: remote.respawnMsRemaining,
+      protectionMsRemaining: remote.protectionMsRemaining,
+      stunMsRemaining: remote.stunMsRemaining
+    };
+  }
+
+  private setRemoteHealthState(remote: NetworkRemotePlayer, state: HealthState): void {
+    remote.health = state.health;
+    remote.lifeState = state.lifeState;
+    remote.downedMsRemaining = state.downedMsRemaining;
+    remote.respawnMsRemaining = state.respawnMsRemaining;
+    remote.protectionMsRemaining = state.protectionMsRemaining;
+    remote.stunMsRemaining = state.stunMsRemaining;
+
+    const sprite = remote.sprite as Phaser.Physics.Arcade.Sprite;
+    if (state.lifeState === LIFE_STATES.RESPAWNING) {
+      sprite.setVelocity(0, 0).setVisible(false);
+    } else {
+      sprite.setVisible(true);
+      if (state.lifeState === LIFE_STATES.DOWNED) sprite.setTint(0xaaa0a0);
+      else sprite.setTint(0x9bc6df);
+    }
+  }
+
+  private addEntityDread(amount: number): void {
+    if (!this.networkRoom || this.networkMode !== "host" || amount <= 0) return;
+    this.entityDread += amount;
+  }
+
+  private applyLocalDamage(amount: number, source: string): void {
+    const result = damageHealth(this.localHealthState(), amount, BALANCE.explorer);
+    if (result.appliedDamage <= 0) return;
+    this.setLocalHealthState(result.state);
+    this.addEntityDread(BALANCE.entity.dreadOnExplorerHit);
+    this.emitInteractionNoise(4);
+
+    if (result.becameDowned) {
+      this.dropCarried();
+      this.bandageChannels.delete(this.networkRoom?.localPlayer.id ?? "solo");
+      this.reviveChannels.clear();
+      this.addEntityDread(BALANCE.entity.dreadOnExplorerDowned);
+      this.emitInteractionNoise(4);
+      this.showMessage("DOWNED! Crawl and wait for a teammate with a medkit.", 3200);
+    } else {
+      this.showMessage(source + " hit you for " + result.appliedDamage + " damage.", 1600);
+    }
+  }
+
+  private applyRemoteDamage(remote: NetworkRemotePlayer, amount: number, source: string): void {
+    const result = damageHealth(this.remoteHealthState(remote), amount, BALANCE.explorer);
+    if (result.appliedDamage <= 0) return;
+    this.setRemoteHealthState(remote, result.state);
+    this.addEntityDread(BALANCE.entity.dreadOnExplorerHit);
+    this.emitNoiseAt(remote.sprite.x, remote.sprite.y, 4);
+
+    if (result.becameDowned) {
+      this.dropForRemotePlayer(remote);
+      this.bandageChannels.delete(remote.id);
+      this.reviveChannels.clear();
+      this.addEntityDread(BALANCE.entity.dreadOnExplorerDowned);
+      this.emitNoiseAt(remote.sprite.x, remote.sprite.y, 4);
+      this.showMessage(remote.displayName + " is down! Revive them with a medkit.", 3000);
+    } else {
+      this.showMessage(remote.displayName + " was hit by " + source + ".", 1500);
+    }
+  }
+
+  private applyLocalStun(durationMs: number): void {
+    this.setLocalHealthState(addStun(this.localHealthState(), durationMs));
+    this.player.setVelocity(0, 0);
+  }
+
+  private applyRemoteStun(remote: NetworkRemotePlayer, durationMs: number): void {
+    this.setRemoteHealthState(remote, addStun(this.remoteHealthState(remote), durationMs));
+    remote.sprite.setVelocity(0, 0);
+  }
+
+  private updateLocalHealth(delta: number): void {
+    const tick = tickHealthState(this.localHealthState(), delta, BALANCE.explorer);
+    this.setLocalHealthState(tick.state);
+
+    if (tick.bledOut) {
+      this.showMessage("You bled out. Returning to the van in 20 seconds.", 2500);
+      this.emitInteractionNoise(3);
+    }
+    if (tick.respawned) {
+      this.player.setPosition(this.vanX, this.vanY + 8).setVisible(true).clearTint();
+      this.showMessage("Recovered at the van with 50 HP.", 2200);
+    }
+
+    if (this.lifeState === LIFE_STATES.ALIVE && this.isAtVan() && this.health < BALANCE.explorer.maxHealth) {
+      const healed = healHealthState(
+        this.localHealthState(),
+        BALANCE.explorer.vanHealPerSecond * delta / 1000,
+        BALANCE.explorer.maxHealth
+      );
+      this.setLocalHealthState(healed.state);
+    }
+  }
+
+  private updateRemoteHealth(remote: NetworkRemotePlayer, delta: number): void {
+    const tick = tickHealthState(this.remoteHealthState(remote), delta, BALANCE.explorer);
+    this.setRemoteHealthState(remote, tick.state);
+
+    if (tick.bledOut) {
+      this.showMessage(remote.displayName + " bled out. They will recover at the van.", 2200);
+    }
+    if (tick.respawned) {
+      const remoteIndex = Math.max(0, [...this.remotePlayers.keys()].indexOf(remote.id));
+      remote.sprite.setPosition(this.vanX + 42 + remoteIndex * 22, this.vanY + 8);
+      remote.sprite.setVisible(true).setTint(0x9bc6df);
+      this.showMessage(remote.displayName + " recovered at the van.", 1800);
+    }
+
+    if (
+      remote.lifeState === LIFE_STATES.ALIVE &&
+      this.isAtVanPosition(remote.sprite.x, remote.sprite.y) &&
+      remote.health < BALANCE.explorer.maxHealth
+    ) {
+      const healed = healHealthState(
+        this.remoteHealthState(remote),
+        BALANCE.explorer.vanHealPerSecond * delta / 1000,
+        BALANCE.explorer.maxHealth
+      );
+      this.setRemoteHealthState(remote, healed.state);
+    }
+  }
+
   private updateMovement(time: number, delta: number): void {
     let dx = 0;
     let dy = 0;
