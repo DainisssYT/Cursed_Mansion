@@ -801,9 +801,12 @@ export class ExploreScene extends Phaser.Scene {
     if (this.keys.down.isDown || this.keys.arrowDown.isDown) dy += 1;
 
     const moving = dx !== 0 || dy !== 0;
-    const sneaking = this.keys.sneak.isDown;
-    const sprintRequested = !sneaking && this.keys.sprint.isDown && moving;
+    const downed = this.lifeState === LIFE_STATES.DOWNED;
+    const respawning = this.lifeState === LIFE_STATES.RESPAWNING;
+    const sneaking = !downed && this.keys.sneak.isDown;
+    const sprintRequested = !downed && !respawning && !sneaking && this.keys.sprint.isDown && moving;
     const sprinting = canSprint(sprintRequested, this.stamina, this.sprintLocked);
+    const stunned = this.stunMsRemaining > 0;
     const networkClient = this.networkMode === "client" && this.networkRoom !== null;
 
     if (networkClient) {
@@ -816,38 +819,74 @@ export class ExploreScene extends Phaser.Scene {
         sprint: this.keys.sprint.isDown,
         interact: this.keys.interact.isDown,
         drop: this.keys.drop.isDown,
-        buy: this.keys.buy.isDown
+        buy: this.keys.buy.isDown,
+        revive: this.keys.revive.isDown,
+        bandage: this.keys.bandage.isDown,
+        medkit: this.keys.medkit.isDown,
+        buyBandage: this.keys.buyBandage.isDown,
+        buyMedkit: this.keys.buyMedkit.isDown
       });
       // The client never simulates its own position; it renders the host's
       // authoritative snapshots below.
       this.player.setVelocity(0, 0);
-      this.lastMode = moving ? (sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking") : "Resting";
+      this.lastMode = downed ? "DOWNED" : respawning ? "RESPAWNING" :
+        moving ? (sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking") : "Resting";
     } else {
-      const speed = sneaking
-        ? BALANCE.explorer.sneakSpeed
-        : sprinting
-          ? BALANCE.explorer.sprintSpeed
-          : BALANCE.explorer.walkSpeed;
+      const speed = respawning || stunned
+        ? 0
+        : downed
+          ? BALANCE.explorer.downedCrawlSpeed
+          : sneaking
+            ? BALANCE.explorer.sneakSpeed
+            : sprinting
+              ? BALANCE.explorer.sprintSpeed
+              : BALANCE.explorer.walkSpeed;
 
-      if (moving) {
+      if (moving && speed > 0) {
         const direction = new Phaser.Math.Vector2(dx, dy).normalize();
         this.player.setVelocity(direction.x * speed, direction.y * speed);
-        this.lastMode = sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking";
+        this.lastMode = downed ? "DOWNED" : sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking";
       } else {
         this.player.setVelocity(0, 0);
-        this.lastMode = "Resting";
+        this.lastMode = downed ? "DOWNED" : respawning ? "RESPAWNING" : stunned ? "STUNNED" : "Resting";
       }
 
-      const staminaState = updateStamina(
-        this.stamina,
-        this.sprintLocked,
-        sprinting,
-        delta,
-        BALANCE.explorer.staminaSeconds,
-        BALANCE.explorer.staminaRecoverySeconds
+      if (!downed && !respawning) {
+        const staminaState = updateStamina(
+          this.stamina,
+          this.sprintLocked,
+          sprinting,
+          delta,
+          BALANCE.explorer.staminaSeconds,
+          BALANCE.explorer.staminaRecoverySeconds
+        );
+        this.stamina = staminaState.stamina;
+        this.sprintLocked = staminaState.sprintLocked;
+      }
+
+      this.updateReviveChannel(
+        this.networkRoom?.localPlayer.id ?? "solo-host",
+        this.player.x,
+        this.player.y,
+        this.keys.revive.isDown,
+        delta
       );
-      this.stamina = staminaState.stamina;
-      this.sprintLocked = staminaState.sprintLocked;
+      this.updateBandageChannel(
+        this.networkRoom?.localPlayer.id ?? "solo-host",
+        this.player.x,
+        this.player.y,
+        this.keys.bandage.isDown,
+        delta
+      );
+      if (this.lifeState === LIFE_STATES.ALIVE && Phaser.Input.Keyboard.JustDown(this.keys.medkit)) {
+        this.useMedkitOnSelf();
+      }
+      if (this.lifeState === LIFE_STATES.ALIVE && Phaser.Input.Keyboard.JustDown(this.keys.buyBandage)) {
+        this.buyBandageAt(this.player.x, this.player.y);
+      }
+      if (this.lifeState === LIFE_STATES.ALIVE && Phaser.Input.Keyboard.JustDown(this.keys.buyMedkit)) {
+        this.buyMedkitAt(this.player.x, this.player.y);
+      }
     }
 
     if (moving) {
