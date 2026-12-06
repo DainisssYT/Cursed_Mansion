@@ -10,6 +10,7 @@ import { canSprint, updateStamina } from "../../game/stamina.js";
 import { restartSceneIfEnded } from "../../game/runLifecycle.js";
 import { getDropPosition } from "../../game/lootDrop.js";
 import { getPressedNetworkActions } from "../../game/networkActions.js";
+import { claimLoot, dropLoot, secureLoot } from "../../game/teamLoot.js";
 import type { PeerRoom } from "../../net/peerRoom.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
 
@@ -840,8 +841,7 @@ export class ExploreScene extends Phaser.Scene {
     const item = this.nearestLootAt(x, y);
     if (!item) return;
 
-    item.state = "carried";
-    item.carrierId = remote.id;
+    if (!claimLoot(item, remote.id)) return;
     remote.carriedItemId = item.id;
     this.emitNoiseAt(x, y, 2);
     this.showMessage(remote.displayName + " picked up " + item.name + ".", 1200);
@@ -852,10 +852,7 @@ export class ExploreScene extends Phaser.Scene {
     if (!item) return;
 
     const dropPoint = getDropPosition(remote.sprite.x, remote.sprite.y);
-    item.x = dropPoint.x;
-    item.y = dropPoint.y;
-    item.state = "world";
-    item.carrierId = undefined;
+    if (!dropLoot(item, remote.id, dropPoint.x, dropPoint.y)) return;
     item.lightRevealed = true;
     item.sprite
       .setPosition(dropPoint.x, dropPoint.y + 22)
@@ -875,8 +872,7 @@ export class ExploreScene extends Phaser.Scene {
       return;
     }
 
-    item.state = "secured";
-    item.carrierId = undefined;
+    if (!secureLoot(item, remote.id)) return;
     remote.carriedItemId = undefined;
     if (item.kind === "valuable") {
       this.money += item.value;
@@ -1392,8 +1388,7 @@ export class ExploreScene extends Phaser.Scene {
       return;
     }
 
-    item.state = "carried";
-    item.carrierId = this.networkRoom?.localPlayer.id;
+    if (!claimLoot(item, this.networkRoom?.localPlayer.id)) return;
     this.carried = item;
     this.updateCarriedLootVisual();
     this.emitInteractionNoise(2);
@@ -1407,10 +1402,7 @@ export class ExploreScene extends Phaser.Scene {
     // Drop at the Explorer's actual world position regardless of facing,
     // nearby walls, or the direction the flashlight is pointing.
     const dropPoint = getDropPosition(this.player.x, this.player.y);
-    item.x = dropPoint.x;
-    item.y = dropPoint.y;
-    item.state = "world";
-    item.carrierId = undefined;
+    if (!dropLoot(item, this.networkRoom?.localPlayer.id, dropPoint.x, dropPoint.y)) return;
     item.lightRevealed = true;
     item.sprite
       // Render just below the Explorer's feet so the item is visible while
@@ -1428,8 +1420,7 @@ export class ExploreScene extends Phaser.Scene {
   private depositCarried(): void {
     if (!this.carried) return;
     const item = this.carried;
-    item.state = "secured";
-    item.carrierId = undefined;
+    if (!secureLoot(item, this.networkRoom?.localPlayer.id)) return;
     this.carried = null;
 
     if (item.kind === "valuable") {
