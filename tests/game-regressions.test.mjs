@@ -10,6 +10,8 @@ import {
   isPointBlockedByWalls
 } from "../src/game/visibility.js";
 import { withReadableTextPadding } from "../src/client/ui/textStyle.js";
+import { canSprint, updateStamina } from "../src/game/stamina.js";
+import { restartSceneIfEnded } from "../src/game/runLifecycle.js";
 
 const columns = 4;
 const rows = 3;
@@ -99,12 +101,63 @@ test("text padding adds top clearance and preserves larger existing padding", ()
   assert.deepEqual(withReadableTextPadding({ padding: 12 }).padding, { x: 12, y: 12 });
 });
 
-test("the end-of-run restart key and clickable restart control remain wired", async () => {
+test("keyboard and button restart share one guarded restart path and reset the run state", async () => {
   const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
-  assert.match(source, /private handleSceneKeydown\(event: KeyboardEvent\)/);
-  assert.match(source, /private restartRun\(\): void/);
-  assert.match(source, /RESTART  \[R\]/);
-  assert.match(source, /restartButton\.on\("pointerdown", \(\) => this\.restartRun\(\)\)/);
+  assert.match(source, /private handleSceneKeydown\\(event: KeyboardEvent\\)/);
+  assert.match(source, /if \\(!this\\.ended \\|\\| this\\.restarting \\|\\| event\\.code !== "KeyR"\\) return/);
+  assert.match(source, /private restartRun\\(\\): void/);
+  assert.match(source, /restartSceneIfEnded\\(this\\.scene, this\\.ended\\)/);
+  assert.match(source, /RESTART  \\[R\\]/);
+  assert.match(source, /restartButton\\.on\\("pointerdown", \\(\\) => this\\.restartRun\\(\\)\\)/);
+  assert.match(source, /this\\.resetRunState\\(\\);/);
+  assert.match(source, /this\\.ended = false;/);
+  assert.match(source, /this\\.money = 0;/);
+  assert.match(source, /this\\.stamina = 100;/);
+  assert.match(source, /this\\.gateUnlocked = false;/);
+});
+
+test("restart requests call the scene restart only after the round has ended", () => {
+  let restartCalls = 0;
+  const scene = { restart: () => { restartCalls += 1; } };
+
+  assert.equal(restartSceneIfEnded(scene, false), false);
+  assert.equal(restartCalls, 0);
+  assert.equal(restartSceneIfEnded(scene, true), true);
+  assert.equal(restartCalls, 1);
+});
+
+test("exhausted sprint stays locked until stamina recovers to at least ten percent", () => {
+  let state = updateStamina(1, false, true, 40, 4, 6);
+  assert.equal(state.stamina, 0);
+  assert.equal(state.sprintLocked, true);
+  assert.equal(canSprint(true, state.stamina, state.sprintLocked), false);
+
+  state = updateStamina(state.stamina, state.sprintLocked, false, 500, 4, 6);
+  assert.ok(state.stamina < 10);
+  assert.equal(state.sprintLocked, true);
+  assert.equal(canSprint(true, state.stamina, state.sprintLocked), false);
+
+  state = updateStamina(state.stamina, state.sprintLocked, false, 110, 4, 6);
+  assert.ok(state.stamina >= 10);
+  assert.equal(state.sprintLocked, false);
+  assert.equal(canSprint(true, state.stamina, state.sprintLocked), true);
+});
+
+test("carried loot stays visible at the player's position and G drops it back into the world", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.match(source, /drop: Phaser\\.Input\\.Keyboard\\.KeyCodes\\.G/);
+  assert.match(source, /JustDown\\(this\\.keys\\.drop\\)\\) this\\.dropCarried\\(\\)/);
+  assert.match(source, /private updateCarriedLootVisual\\(\\): void/);
+  assert.match(source, /setPosition\\(\\s*this\\.player\\.x \\+ Math\\.cos\\(this\\.flashlightAngle\\)/);
+  assert.match(source, /private dropCarried\\(\\): void/);
+  assert.match(source, /item\\.state = "world"/);
+  assert.match(source, /setDepth\\(62\\)/);
+});
+
+test("Explorer camera follows more closely and does not show the entire mansion by default", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.match(source, /this\\.cameras\\.main\\.setZoom\\(1\\.35\\)/);
+  assert.match(source, /startFollow\\(this\\.player, true, 0\\.13, 0\\.13\\)/);
 });
 
 test("the flashlight uses 144 angular samples in the live scene", async () => {
