@@ -10,7 +10,8 @@
     "test": "node --test"
   },
   "dependencies": {
-    "phaser": "3.90.0"
+    "phaser": "3.90.0",
+    "peerjs": "1.5.5"
   },
   "devDependencies": {
     "typescript": "^5.7.2",
