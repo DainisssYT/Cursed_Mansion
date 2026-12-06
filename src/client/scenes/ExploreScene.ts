@@ -2118,33 +2118,50 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private updateInteractionPrompt(): void {
-    if (this.networkMode === "client") {
-      let onlineLine = "ONLINE  ·  WASD move  ·  SHIFT sneak  ·  C sprint  ·  F flashlight  ·  M map";
-      if (this.isAtVan()) {
-        onlineLine = this.carried
-          ? "E  Return " + this.carried.name + " to the van   ·   G  Drop"
-          : "B  Buy the sealed-wing key ($" + BALANCE.round.gateKeyPrice + ")   ·   E  Pick up / van";
-      } else if (this.carried) {
-        onlineLine = "G  Drop " + this.carried.name + "   ·   Return to the van";
-      } else {
-        const nearby = this.nearestLoot();
-        if (nearby) onlineLine = "E  Pick up " + nearby.name + "   ·   G  Drop";
-      }
-      this.prompt.setText(onlineLine);
+    if (this.lifeState === LIFE_STATES.DOWNED) {
+      this.prompt.setText("DOWNED  ·  Crawl slowly  ·  Teammate: hold R with a medkit to revive");
       return;
     }
-    let line = "WASD move  ·  SHIFT sneak  ·  C sprint  ·  G drop  ·  F flashlight  ·  M map";
+    if (this.lifeState === LIFE_STATES.RESPAWNING) {
+      this.prompt.setText("BLEED OUT  ·  Returning to the van in " + Math.ceil(this.respawnMsRemaining / 1000) + "s");
+      return;
+    }
+
+    const shopPrompt = "B gate key $" + BALANCE.round.gateKeyPrice +
+      "  ·  1 bandage $" + BALANCE.shop.bandagePrice +
+      "  ·  2 medkit $" + BALANCE.shop.medkitPrice;
+
+    if (this.networkMode === "client") {
+      let line = "WASD move  ·  SHIFT sneak  ·  C sprint  ·  H bandage  ·  J medkit";
+      if (this.isAtVan()) {
+        line = shopPrompt + (this.carried
+          ? "  ·  E deposit  ·  G drop"
+          : "  ·  E van");
+      } else if (this.carried) {
+        line = "G drop " + this.carried.name + "  ·  Return to van  ·  H bandage";
+      } else {
+        const nearby = this.nearestLoot();
+        if (nearby) line = "E pick up " + nearby.name + "  ·  R revive  ·  H bandage";
+        else line = "R revive  ·  H bandage  ·  J medkit";
+      }
+      this.prompt.setText(line);
+      return;
+    }
+
+    let line = "WASD move  ·  SHIFT sneak  ·  C sprint  ·  G drop  ·  H bandage  ·  J medkit";
     if (this.isAtVan()) {
       line = this.carried
-        ? "E  Return " + this.carried.name + " to the van   ·   G  Drop"
-        : "B  Buy the sealed-wing key ($" + BALANCE.round.gateKeyPrice + ")   ·   E  Van info";
+        ? "E deposit " + this.carried.name + "  ·  G drop  ·  " + shopPrompt
+        : shopPrompt + "  ·  E van";
     } else if (this.carried) {
-      line = "G  Drop " + this.carried.name + "   ·   Return to the van";
+      line = "G drop " + this.carried.name + "  ·  Return to van  ·  H bandage";
     } else {
       const item = this.nearestLoot();
-      if (item) line = "E  Pick up " + item.name + (item.kind === "valuable" ? "  ($" + item.value + ")" : "  ·  RELIC");
+      if (item) line = "E pick up " + item.name + "  ·  R revive  ·  H bandage";
       else if (!this.gateUnlocked && this.distanceToNearestLockedGate() < 105) {
         line = "The gate is sealed. Buy a key at the van.";
+      } else {
+        line = "R revive  ·  H bandage  ·  J medkit";
       }
     }
     this.prompt.setText(line);
@@ -2203,7 +2220,7 @@ export class ExploreScene extends Phaser.Scene {
   private layoutHud(width: number, height: number): void {
     const compact = width < 600;
     const panelWidth = Math.min(width - 20, compact ? 220 : 284);
-    const panelHeight = 142;
+    const panelHeight = 160;
     const x = 10;
     const y = 10;
 
@@ -2213,11 +2230,11 @@ export class ExploreScene extends Phaser.Scene {
     this.hudPanel.lineStyle(1, 0x9b8668, 0.65);
     this.hudPanel.strokeRoundedRect(x, y, panelWidth, panelHeight, 8);
 
-    this.hud.setPosition(x + 12, y + 9);
+    this.hud.setPosition(x + 12, y + 8);
     this.hud.setFontSize(compact ? 11 : 13);
     this.hud.setWordWrapWidth(panelWidth - 24);
-    this.hudHealthText.setPosition(x + 12, y + 83);
-    this.hudStaminaText.setPosition(x + 12, y + 111);
+    this.hudHealthText.setPosition(x + 12, y + 91);
+    this.hudStaminaText.setPosition(x + 12, y + 127);
     this.drawHudBars(panelWidth, x, y);
   }
 
@@ -2228,19 +2245,19 @@ export class ExploreScene extends Phaser.Scene {
     this.hudBars.clear();
 
     this.hudBars.fillStyle(0x3a292b, 1);
-    this.hudBars.fillRoundedRect(barX, y + 85, barWidth, barHeight, 4);
+    this.hudBars.fillRoundedRect(barX, y + 93, barWidth, barHeight, 4);
     this.hudBars.fillStyle(0xb65e59, 1);
     this.hudBars.fillRoundedRect(
-      barX, y + 85,
-      Math.max(0, barWidth * Phaser.Math.Clamp(this.health / 100, 0, 1)),
+      barX, y + 93,
+      Math.max(0, barWidth * Phaser.Math.Clamp(this.health / BALANCE.explorer.maxHealth, 0, 1)),
       barHeight, 4
     );
 
     this.hudBars.fillStyle(0x38342b, 1);
-    this.hudBars.fillRoundedRect(barX, y + 113, barWidth, barHeight, 4);
+    this.hudBars.fillRoundedRect(barX, y + 129, barWidth, barHeight, 4);
     this.hudBars.fillStyle(0xd0a75c, 1);
     this.hudBars.fillRoundedRect(
-      barX, y + 113,
+      barX, y + 129,
       Math.max(0, barWidth * Phaser.Math.Clamp(this.stamina / 100, 0, 1)),
       barHeight, 4
     );
@@ -2256,12 +2273,21 @@ export class ExploreScene extends Phaser.Scene {
       "THE MANSION  ·  " + minutes + ":" + remainder +
       "\nMONEY  $" + this.money + "     RELICS  " + relics + "/" + BALANCE.round.relicsToSecure +
       "\nCARRYING  " + carriedName +
+      "\nMEDICAL  " + this.bandages + " BANDAGE  ·  " + this.medkits + " MEDKIT" +
       (this.networkRoom
-        ? "\nONLINE  " + this.networkRoom.roomCode + "   " + this.networkPlayerCount + "/4 EXPLORERS"
+        ? "\nONLINE  " + this.networkRoom.roomCode + "   " + this.networkPlayerCount + "/3 EXPLORERS"
         : "")
     );
-    this.hudHealthText.setText("HP  " + Math.round(this.health) + "/100");
-    this.hudStaminaText.setText("STAMINA  " + Math.round(this.stamina) + "%  ·  " + this.lastMode.toUpperCase());
+
+    const healthLabel = this.lifeState === LIFE_STATES.ALIVE
+      ? "HP  " + Math.round(this.health) + "/" + BALANCE.explorer.maxHealth
+      : this.lifeState === LIFE_STATES.DOWNED
+        ? "DOWNED  " + Math.ceil(this.downedMsRemaining / 1000) + "s"
+        : "RESPAWN  " + Math.ceil(this.respawnMsRemaining / 1000) + "s";
+    this.hudHealthText.setText(healthLabel);
+    this.hudStaminaText.setText(
+      "STAMINA  " + Math.round(this.stamina) + "%  ·  " + this.lastMode.toUpperCase()
+    );
     const panelWidth = Math.min(this.scale.width - 20, this.scale.width < 600 ? 220 : 284);
     this.drawHudBars(panelWidth, 10, 10);
   }
