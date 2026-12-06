@@ -1,0 +1,635 @@
+import Phaser from "phaser";
+import { BALANCE, LOOT, ROOMS, type LootDefinition } from "../../data/gameData";
+
+interface LootObject extends LootDefinition {
+  state: "world" | "carried" | "secured";
+  sprite: Phaser.GameObjects.Image;
+}
+
+interface NoiseEvent {
+  x: number;
+  y: number;
+  intensity: number;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export class ExploreScene extends Phaser.Scene {
+  private player!: Phaser.Physics.Arcade.Sprite;
+  private walls!: Phaser.Physics.Arcade.StaticGroup;
+  private gateParts: Phaser.GameObjects.Rectangle[] = [];
+  private loot: LootObject[] = [];
+  private keys!: Record<string, Phaser.Input.Keyboard.Key>;
+  private hud!: Phaser.GameObjects.Text;
+  private prompt!: Phaser.GameObjects.Text;
+  private message!: Phaser.GameObjects.Text;
+  private mapGraphic!: Phaser.GameObjects.Graphics;
+  private mapLabel!: Phaser.GameObjects.Text;
+  private darkness!: Phaser.GameObjects.Rectangle;
+  private flashlightGraphic!: Phaser.GameObjects.Graphics;
+  private mapOpen = false;
+  private flashlightOn = true;
+  private gateUnlocked = false;
+  private money = 0;
+  private stamina = 100;
+  private carried: LootObject | null = null;
+  private exploredRooms = new Set<number>();
+  private noiseEvents: NoiseEvent[] = [];
+  private remainingMs = BALANCE.round.durationSeconds * 1000;
+  private nextFootstepAt = 0;
+  private nextNoiseAt = 0;
+  private messageUntil = 0;
+  private ended = false;
+  private lastMode = "Walking";
+
+  private readonly worldWidth = BALANCE.world.columns * BALANCE.world.roomWidth;
+  private readonly worldHeight = BALANCE.world.rows * BALANCE.world.roomHeight + BALANCE.world.outsideHeight;
+
+  constructor() {
+    super("ExploreScene");
+  }
+
+  preload(): void {
+    const base = import.meta.env.BASE_URL;
+    this.load.spritesheet(
+      "characters",
+      base + "assets/kenney/characters/characters_spritesheet.png",
+      { frameWidth: 16, frameHeight: 16, spacing: 1 }
+    );
+    this.load.spritesheet(
+      "interior",
+      base + "assets/kenney/interior/interior_tilemap.png",
+      { frameWidth: 16, frameHeight: 16, spacing: 1 }
+    );
+    this.load.atlasXML(
+      "items",
+      base + "assets/kenney/demo-extras/items/generic-items-spritesheet.png",
+      base + "assets/kenney/demo-extras/items/generic-items-spritesheet.xml"
+    );
+    this.load.audio("stepA", base + "assets/kenney/demo-extras/audio/footstep00.ogg");
+    this.load.audio("stepB", base + "assets/kenney/demo-extras/audio/footstep06.ogg");
+    this.load.audio("doorOpen", base + "assets/kenney/demo-extras/audio/doorOpen_1.ogg");
+    this.load.audio("doorClose", base + "assets/kenney/demo-extras/audio/doorClose_1.ogg");
+    this.load.audio("coins", base + "assets/kenney/demo-extras/audio/handleCoins.ogg");
+  }
+
+  create(): void {
+    this.physics.world.setBounds(0, 0, this.worldWidth, this.worldHeight);
+    this.walls = this.physics.add.staticGroup();
+    this.drawEnvironment();
+    this.createLoot();
+
+    this.player = this.physics.add.sprite(630, 690, "characters", 0);
+    this.player.setScale(2.4);
+    this.player.setDepth(60);
+    this.player.setCollideWorldBounds(true);
+    this.player.body!.setSize(10, 11);
+    this.player.body!.setOffset(3, 3);
+    this.physics.add.collider(this.player, this.walls);
+
+    this.cameras.main.setBounds(0, 0, this.worldWidth, this.worldHeight);
+    this.cameras.main.startFollow(this.player, true, 0.09, 0.09);
+
+    this.keys = this.input.keyboard!.addKeys({
+      up: Phaser.Input.Keyboard.KeyCodes.W,
+      down: Phaser.Input.Keyboard.KeyCodes.S,
+      left: Phaser.Input.Keyboard.KeyCodes.A,
+      right: Phaser.Input.Keyboard.KeyCodes.D,
+      arrowUp: Phaser.Input.Keyboard.KeyCodes.UP,
+      arrowDown: Phaser.Input.Keyboard.KeyCodes.DOWN,
+      arrowLeft: Phaser.Input.Keyboard.KeyCodes.LEFT,
+      arrowRight: Phaser.Input.Keyboard.KeyCodes.RIGHT,
+      sneak: Phaser.Input.Keyboard.KeyCodes.SHIFT,
+      sprint: Phaser.Input.Keyboard.KeyCodes.CTRL,
+      interact: Phaser.Input.Keyboard.KeyCodes.E,
+      flashlight: Phaser.Input.Keyboard.KeyCodes.F,
+      map: Phaser.Input.Keyboard.KeyCodes.M,
+      buy: Phaser.Input.Keyboard.KeyCodes.B,
+      restart: Phaser.Input.Keyboard.KeyCodes.R
+    }) as Record<string, Phaser.Input.Keyboard.Key>;
+
+    this.darkness = this.add.rectangle(0, 0, this.worldWidth, this.worldHeight, 0x07080e, 0.58)
+      .setOrigin(0)
+      .setDepth(40);
+    this.flashlightGraphic = this.add.graphics().setDepth(41);
+
+    this.hud = this.add.text(18, 14, "", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "15px",
+      color: "#f0e2c9",
+      backgroundColor: "#101116cc",
+      padding: { x: 10, y: 8 },
+      lineSpacing: 5
+    }).setScrollFactor(0).setDepth(500);
+
+    this.prompt = this.add.text(this.scale.width / 2, this.scale.height - 44, "", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "14px",
+      color: "#fff0d6",
+      backgroundColor: "#101116dd",
+      padding: { x: 12, y: 8 }
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(510);
+
+    this.message = this.add.text(this.scale.width / 2, this.scale.height * 0.23, "", {
+      fontFamily: "Georgia, serif",
+      fontSize: "20px",
+      color: "#f2d9a8",
+      backgroundColor: "#111119dd",
+      padding: { x: 14, y: 10 },
+      align: "center"
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(520).setVisible(false);
+
+    this.mapGraphic = this.add.graphics().setScrollFactor(0).setDepth(505);
+    this.mapLabel = this.add.text(this.scale.width - 210, 18, "TEAM MAP  [M]", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "10px",
+      color: "#d7c6a9",
+      letterSpacing: 2
+    }).setScrollFactor(0).setDepth(506);
+    this.refreshMap();
+
+    this.scale.on("resize", (size: Phaser.Structs.Size) => {
+      this.prompt.setPosition(size.width / 2, size.height - 44);
+      this.message.setPosition(size.width / 2, size.height * 0.23);
+      this.mapLabel.setPosition(size.width - 210, 18);
+    });
+
+    this.revealCurrentRoom();
+    this.showMessage("Find valuables, sell them at the van, then unlock the sealed wing.", 4200);
+    this.updateHud();
+  }
+
+  update(time: number, delta: number): void {
+    if (this.ended) {
+      if (Phaser.Input.Keyboard.JustDown(this.keys.restart)) this.scene.restart();
+      return;
+    }
+
+    this.updateMovement(time, delta);
+    this.updateFlashlight();
+    this.revealCurrentRoom();
+    this.updateInteractionPrompt();
+    this.updateHud();
+    this.noiseEvents = this.noiseEvents.filter((event) => event.expiresAt > time);
+
+    if (this.mapOpen) this.refreshMap();
+
+    this.remainingMs = Math.max(0, this.remainingMs - delta);
+    if (this.remainingMs <= 0) this.finishRun(false);
+  }
+
+  private drawEnvironment(): void {
+    const roomW = BALANCE.world.roomWidth;
+    const roomH = BALANCE.world.roomHeight;
+    const wall = BALANCE.world.wallThickness;
+    const door = BALANCE.world.doorWidth;
+
+    this.add.rectangle(this.worldWidth / 2, this.worldHeight / 2, this.worldWidth, this.worldHeight, 0x111217).setDepth(-10);
+
+    ROOMS.forEach((room, index) => {
+      const x = room.column * roomW;
+      const y = room.row * roomH;
+      this.add.rectangle(x + roomW / 2, y + roomH / 2, roomW - wall, roomH - wall, index % 2 === 0 ? 0x38302b : 0x342d2a).setDepth(0);
+      for (let plank = 0; plank < 10; plank += 1) {
+        const lineY = y + 34 + plank * 25;
+        this.add.line(0, lineY, x + wall, lineY, x + roomW - wall, lineY, 0x78604a, 0.16).setOrigin(0).setDepth(1);
+      }
+      this.add.rectangle(x + roomW / 2, y + roomH / 2 + 5, 142, 92, index % 2 === 0 ? 0x524038 : 0x4a3c35, 0.84)
+        .setStrokeStyle(3, 0x9a7956, 0.45)
+        .setDepth(2);
+      this.add.text(x + 32, y + 28, room.name.toUpperCase(), {
+        fontFamily: "Georgia, serif",
+        fontSize: "11px",
+        color: "#b6a48c",
+        letterSpacing: 1
+      }).setDepth(3);
+
+      this.drawFurniture(x, y, index);
+    });
+
+    // Exterior walls.
+    this.addWall(0, 0, this.worldWidth, wall);
+    this.addWall(0, 0, wall, this.worldHeight - BALANCE.world.outsideHeight);
+    this.addWall(this.worldWidth - wall, 0, wall, this.worldHeight - BALANCE.world.outsideHeight);
+    this.addWall(0, roomH * 2, roomW + 110, wall);
+    this.addWall(roomW * 2 - 110, roomH * 2, roomW + 110, wall);
+
+    // Open passages between the front-wing rooms.
+    for (let row = 0; row < BALANCE.world.rows; row += 1) {
+      const y = row * roomH;
+      this.addWall(roomW, y, wall, (roomH - door) / 2);
+      this.addWall(roomW, y + (roomH + door) / 2, wall, (roomH - door) / 2);
+    }
+
+    // The sealed wing has a gate in each passage. One purchase opens both doors.
+    for (let row = 0; row < BALANCE.world.rows; row += 1) {
+      const y = row * roomH + (roomH - door) / 2;
+      this.addWall(roomW * 2, row * roomH, wall, (roomH - door) / 2);
+      this.addWall(roomW * 2, row * roomH + (roomH + door) / 2, wall, (roomH - door) / 2);
+      const gate = this.add.rectangle(roomW * 2 + wall / 2, y + door / 2, wall, door, 0x765d43)
+        .setStrokeStyle(3, 0xc0a276)
+        .setDepth(5);
+      this.physics.add.existing(gate, true);
+      this.walls.add(gate);
+      this.gateParts.push(gate);
+      this.add.rectangle(roomW * 2 + wall / 2, y + 8, wall + 8, 8, 0xc4a16d).setDepth(6);
+      this.add.rectangle(roomW * 2 + wall / 2, y + door - 8, wall + 8, 8, 0xc4a16d).setDepth(6);
+    }
+
+    // Room-to-room passages between the upper and lower floors.
+    for (let column = 0; column < BALANCE.world.columns; column += 1) {
+      const x = column * roomW;
+      this.addWall(x, roomH, (roomW - door) / 2, wall);
+      this.addWall(x + (roomW + door) / 2, roomH, (roomW - door) / 2, wall);
+    }
+
+    const doorGraphics = this.add.graphics().setDepth(7);
+    doorGraphics.lineStyle(4, 0x947451, 0.9);
+    for (let row = 0; row < 2; row += 1) {
+      const y = row * roomH + roomH / 2;
+      doorGraphics.strokeRect(roomW - 8, y - door / 2, 30, door);
+      doorGraphics.strokeRect(roomW * 2 - 8, y - door / 2, 30, door);
+    }
+    for (let col = 0; col < 3; col += 1) {
+      const x = col * roomW + roomW / 2;
+      doorGraphics.strokeRect(x - door / 2, roomH - 8, door, 30);
+    }
+    doorGraphics.strokeRect(roomW + roomW / 2 - door / 2, roomH * 2 - 8, door, 30);
+
+    this.add.rectangle(630, 682, 280, 110, 0x25262b).setStrokeStyle(2, 0x504b4c).setDepth(1);
+    const van = this.add.graphics().setDepth(8);
+    van.fillStyle(0x8a8e8d, 1);
+    van.fillRoundedRect(548, 642, 164, 64, 10);
+    van.fillStyle(0x404b52, 1);
+    van.fillRoundedRect(572, 650, 54, 29, 4);
+    van.fillRoundedRect(634, 650, 61, 29, 4);
+    van.fillStyle(0x1a1b20, 1);
+    van.fillCircle(579, 704, 13);
+    van.fillCircle(681, 704, 13);
+    van.fillStyle(0xd0b77f, 1);
+    van.fillRect(548, 685, 164, 6);
+    this.add.text(630, 730, "THE VAN  ·  SAFE ZONE", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "11px",
+      color: "#d2c1a6",
+      letterSpacing: 2
+    }).setOrigin(0.5).setDepth(8);
+    this.add.text(630, 626, "ENTRANCE", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "9px",
+      color: "#bba98b",
+      letterSpacing: 2
+    }).setOrigin(0.5).setDepth(8);
+  }
+
+  private drawFurniture(roomX: number, roomY: number, roomIndex: number): void {
+    const offset = roomIndex % 3;
+    const furnitureFrames = [0, 1, 2, 3, 7, 8, 9, 10, 11, 12, 13, 14];
+    const spots = [
+      [76, 80], [330, 84], [88, 232], [334, 230],
+      [160, 62], [264, 242]
+    ];
+    spots.forEach((spot, index) => {
+      const frame = furnitureFrames[(index + offset * 3) % furnitureFrames.length];
+      this.add.image(roomX + spot[0], roomY + spot[1], "interior", frame)
+        .setScale(2)
+        .setDepth(4);
+    });
+
+    const tableX = roomX + 210;
+    const tableY = roomY + 150;
+    this.add.rectangle(tableX, tableY, 70, 38, 0x5c4331).setStrokeStyle(3, 0x9c7951).setDepth(5);
+    this.add.rectangle(tableX, tableY + 21, 8, 13, 0x33271f).setDepth(4);
+    this.add.rectangle(tableX - 28, tableY + 21, 8, 13, 0x33271f).setDepth(4);
+  }
+
+  private addWall(x: number, y: number, width: number, height: number): void {
+    const block = this.add.rectangle(x + width / 2, y + height / 2, width, height, 0x55474a)
+      .setStrokeStyle(2, 0x2a252b)
+      .setDepth(10);
+    this.physics.add.existing(block, true);
+    this.walls.add(block);
+    if (height <= BALANCE.world.wallThickness + 1) {
+      this.add.rectangle(x + width / 2, y + height / 2 - 4, width, 5, 0x8f7357).setDepth(11);
+    }
+  }
+
+  private createLoot(): void {
+    this.loot = LOOT.map((definition) => {
+      const sprite = this.add.image(definition.x, definition.y, "items", definition.icon)
+        .setScale(definition.kind === "relic" ? 0.42 : 0.34)
+        .setDepth(25);
+      sprite.setAlpha(0.95);
+      return { ...definition, state: "world" as const, sprite };
+    });
+  }
+
+  private updateMovement(time: number, delta: number): void {
+    let dx = 0;
+    let dy = 0;
+    if (this.keys.left.isDown || this.keys.arrowLeft.isDown) dx -= 1;
+    if (this.keys.right.isDown || this.keys.arrowRight.isDown) dx += 1;
+    if (this.keys.up.isDown || this.keys.arrowUp.isDown) dy -= 1;
+    if (this.keys.down.isDown || this.keys.arrowDown.isDown) dy += 1;
+
+    const moving = dx !== 0 || dy !== 0;
+    const sneaking = this.keys.sneak.isDown;
+    const sprinting = !sneaking && this.keys.sprint.isDown && this.stamina > 0 && moving;
+    const speed = sneaking
+      ? BALANCE.explorer.sneakSpeed
+      : sprinting
+        ? BALANCE.explorer.sprintSpeed
+        : BALANCE.explorer.walkSpeed;
+
+    if (moving) {
+      const direction = new Phaser.Math.Vector2(dx, dy).normalize();
+      this.player.setVelocity(direction.x * speed, direction.y * speed);
+      this.lastMode = sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking";
+    } else {
+      this.player.setVelocity(0, 0);
+      this.lastMode = "Resting";
+    }
+
+    if (sprinting) {
+      this.stamina = Math.max(0, this.stamina - (delta / 1000 / BALANCE.explorer.staminaSeconds) * 100);
+    } else {
+      this.stamina = Math.min(100, this.stamina + (delta / 1000 / BALANCE.explorer.staminaRecoverySeconds) * 100);
+    }
+
+    if (moving) {
+      const interval = sneaking ? BALANCE.audio.sneakStepMs : sprinting ? BALANCE.audio.sprintStepMs : BALANCE.audio.walkStepMs;
+      if (time >= this.nextFootstepAt) {
+        this.nextFootstepAt = time + interval;
+        if (!sneaking) {
+          const key = Math.random() > 0.5 ? "stepA" : "stepB";
+          this.sound.play(key, { volume: BALANCE.audio.footstepVolume * (sprinting ? 1.5 : 1) });
+        }
+      }
+
+      if (!sneaking && time >= this.nextNoiseAt) {
+        this.noiseEvents.push({
+          x: this.player.x,
+          y: this.player.y,
+          intensity: sprinting ? 3 : 1,
+          createdAt: time,
+          expiresAt: time + (sprinting ? 2400 : 1100)
+        });
+        this.nextNoiseAt = time + (sprinting ? 350 : 650);
+      }
+    }
+
+    if (Phaser.Input.Keyboard.JustDown(this.keys.flashlight)) {
+      this.flashlightOn = !this.flashlightOn;
+      this.showMessage(this.flashlightOn ? "Flashlight on." : "Flashlight off.", 1000);
+    }
+    if (Phaser.Input.Keyboard.JustDown(this.keys.map)) {
+      this.mapOpen = !this.mapOpen;
+      this.refreshMap();
+    }
+    if (Phaser.Input.Keyboard.JustDown(this.keys.interact)) this.interact();
+    if (Phaser.Input.Keyboard.JustDown(this.keys.buy)) this.buyGateKey();
+  }
+
+  private updateFlashlight(): void {
+    this.flashlightGraphic.clear();
+    if (!this.flashlightOn) return;
+
+    const pointer = this.cameras.main.getWorldPoint(this.input.activePointer.x, this.input.activePointer.y);
+    const angle = Phaser.Math.Angle.Between(this.player.x, this.player.y, pointer.x, pointer.y);
+    const halfAngle = Phaser.Math.DegToRad(BALANCE.explorer.flashlightAngleDegrees / 2);
+    const range = BALANCE.explorer.flashlightRange;
+
+    this.flashlightGraphic.fillStyle(0xffdca2, 0.16);
+    this.flashlightGraphic.beginPath();
+    this.flashlightGraphic.moveTo(this.player.x, this.player.y);
+    for (let step = 0; step <= 18; step += 1) {
+      const ray = angle - halfAngle + (step / 18) * halfAngle * 2;
+      this.flashlightGraphic.lineTo(
+        this.player.x + Math.cos(ray) * range,
+        this.player.y + Math.sin(ray) * range
+      );
+    }
+    this.flashlightGraphic.closePath();
+    this.flashlightGraphic.fillPath();
+    this.flashlightGraphic.fillStyle(0xffe8be, 0.035);
+    this.flashlightGraphic.fillCircle(this.player.x, this.player.y, 52);
+  }
+
+  private revealCurrentRoom(): void {
+    if (this.player.y >= this.worldHeight - BALANCE.world.outsideHeight) return;
+    const column = Phaser.Math.Clamp(Math.floor(this.player.x / BALANCE.world.roomWidth), 0, 2);
+    const row = Phaser.Math.Clamp(Math.floor(this.player.y / BALANCE.world.roomHeight), 0, 1);
+    const index = row * 3 + column;
+    if (!this.exploredRooms.has(index)) {
+      this.exploredRooms.add(index);
+      this.refreshMap();
+      this.showMessage("Discovered: " + ROOMS[index].name, 1800);
+    }
+  }
+
+  private nearestLoot(): LootObject | null {
+    let nearest: LootObject | null = null;
+    let nearestDistance = 56;
+    for (const item of this.loot) {
+      if (item.state !== "world") continue;
+      const distance = Phaser.Math.Distance.Between(this.player.x, this.player.y, item.x, item.y);
+      if (distance < nearestDistance) {
+        nearest = item;
+        nearestDistance = distance;
+      }
+    }
+    return nearest;
+  }
+
+  private interact(): void {
+    if (this.isAtVan()) {
+      if (this.carried) {
+        this.depositCarried();
+      } else {
+        this.showMessage("The van is your safe zone. Press B to buy the sealed-wing key.", 2200);
+      }
+      return;
+    }
+
+    const item = this.nearestLoot();
+    if (this.carried) {
+      this.showMessage("Your hands are full. Return to the van first.", 1800);
+      return;
+    }
+    if (!item) {
+      const gateDistance = Phaser.Math.Distance.Between(this.player.x, this.player.y, 840, 150);
+      if (!this.gateUnlocked && gateDistance < 96) {
+        this.showMessage("The iron gate is locked. Buy a gate key at the van.", 2200);
+      } else {
+        this.showMessage("Nothing useful nearby.", 900);
+      }
+      return;
+    }
+
+    item.state = "carried";
+    item.sprite.setVisible(false);
+    this.carried = item;
+    this.emitInteractionNoise(2);
+    this.showMessage("Picked up: " + item.name + ". Bring it back to the van.", 2300);
+  }
+
+  private depositCarried(): void {
+    if (!this.carried) return;
+    const item = this.carried;
+    item.state = "secured";
+    this.carried = null;
+
+    if (item.kind === "valuable") {
+      this.money += item.value;
+      this.sound.play("coins", { volume: 0.35 });
+      this.showMessage("Sold " + item.name + " for $" + item.value + ".", 2100);
+    } else {
+      this.sound.play("doorOpen", { volume: 0.25 });
+      this.showMessage(item.name + " secured. Keep going.", 2200);
+      const secured = this.loot.filter((loot) => loot.kind === "relic" && loot.state === "secured").length;
+      if (secured >= BALANCE.round.relicsToSecure) this.finishRun(true);
+    }
+  }
+
+  private buyGateKey(): void {
+    if (!this.isAtVan()) {
+      this.showMessage("The shop is at the van.", 1400);
+      return;
+    }
+    if (this.gateUnlocked) {
+      this.showMessage("The sealed wing is already open.", 1400);
+      return;
+    }
+    const price = BALANCE.round.gateKeyPrice;
+    if (this.money < price) {
+      this.showMessage("Gate key costs $" + price + ". Sell more valuables first.", 2000);
+      return;
+    }
+
+    this.money -= price;
+    this.gateUnlocked = true;
+    this.gateParts.forEach((part) => {
+      const body = part.body as Phaser.Physics.Arcade.StaticBody;
+      body.enable = false;
+      part.setVisible(false);
+    });
+    this.sound.play("doorOpen", { volume: 0.55 });
+    this.showMessage("Gate key purchased. The sealed wing is open.", 2400);
+  }
+
+  private isAtVan(): boolean {
+    return Phaser.Math.Distance.Between(this.player.x, this.player.y, 630, 682) < 82;
+  }
+
+  private emitInteractionNoise(intensity: number): void {
+    const now = this.time.now;
+    this.noiseEvents.push({
+      x: this.player.x,
+      y: this.player.y,
+      intensity,
+      createdAt: now,
+      expiresAt: now + 1800
+    });
+  }
+
+  private updateInteractionPrompt(): void {
+    let line = "WASD move  ·  SHIFT sneak  ·  CTRL sprint  ·  F flashlight  ·  M map";
+    if (this.isAtVan()) {
+      line = this.carried
+        ? "E  Return " + this.carried.name + " to the van"
+        : "B  Buy the sealed-wing key ($" + BALANCE.round.gateKeyPrice + ")   ·   E  Van info";
+    } else if (this.carried) {
+      line = "Return to the van with " + this.carried.name + "  ·  E to drop it off";
+    } else {
+      const item = this.nearestLoot();
+      if (item) line = "E  Pick up " + item.name + (item.kind === "valuable" ? "  ($" + item.value + ")" : "  ·  RELIC");
+      else if (!this.gateUnlocked && Phaser.Math.Distance.Between(this.player.x, this.player.y, 840, 150) < 105) {
+        line = "The gate is sealed. Buy a key at the van.";
+      }
+    }
+    this.prompt.setText(line);
+  }
+
+  private refreshMap(): void {
+    this.mapGraphic.clear();
+    this.mapGraphic.setVisible(this.mapOpen);
+    this.mapLabel.setVisible(true);
+    if (!this.mapOpen) return;
+
+    const startX = this.scale.width - 198;
+    const startY = 44;
+    const roomW = 54;
+    const roomH = 42;
+    this.mapGraphic.fillStyle(0x11131b, 0.94);
+    this.mapGraphic.fillRoundedRect(startX - 14, startY - 14, 190, 124, 8);
+    this.mapGraphic.lineStyle(1, 0x9f8968, 0.7);
+    for (let index = 0; index < ROOMS.length; index += 1) {
+      const room = ROOMS[index];
+      const x = startX + room.column * (roomW + 3);
+      const y = startY + room.row * (roomH + 3);
+      const explored = this.exploredRooms.has(index);
+      this.mapGraphic.fillStyle(explored ? 0x6b5945 : 0x272730, 1);
+      this.mapGraphic.fillRect(x, y, roomW, roomH);
+      this.mapGraphic.strokeRect(x, y, roomW, roomH);
+      this.mapGraphic.fillStyle(explored ? 0xe3c48e : 0x67616a, 1);
+      this.mapGraphic.fillCircle(x + roomW / 2, y + roomH / 2, explored ? 3 : 2);
+    }
+    this.mapGraphic.fillStyle(0xc39a5d, 1);
+    this.mapGraphic.fillCircle(startX + 81, startY + 100, 4);
+    this.mapGraphic.fillStyle(this.gateUnlocked ? 0x6d9d70 : 0xa44646, 1);
+    this.mapGraphic.fillRect(startX + 118, startY + 17, 4, 11);
+  }
+
+  private updateHud(): void {
+    const seconds = Math.ceil(this.remainingMs / 1000);
+    const minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
+    const remainder = (seconds % 60).toString().padStart(2, "0");
+    const relics = this.loot.filter((item) => item.kind === "relic" && item.state === "secured").length;
+    const carriedName = this.carried ? this.carried.name : "Nothing";
+    const staminaBlocks = Math.round(this.stamina / 10);
+    const bar = "█".repeat(staminaBlocks) + "░".repeat(10 - staminaBlocks);
+    this.hud.setText(
+      "THE MANSION  ·  " + minutes + ":" + remainder +
+      "\nMONEY  $" + this.money + "     RELICS  " + relics + "/" + BALANCE.round.relicsToSecure +
+      "\nCARRYING  " + carriedName +
+      "\nSTAMINA  " + bar + "   " + this.lastMode.toUpperCase()
+    );
+  }
+
+  private showMessage(text: string, durationMs: number): void {
+    this.message.setText(text).setVisible(true);
+    this.messageUntil = this.time.now + durationMs;
+    this.time.delayedCall(durationMs, () => {
+      if (this.message.active && this.time.now >= this.messageUntil) this.message.setVisible(false);
+    });
+  }
+
+  private finishRun(won: boolean): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.player.setVelocity(0, 0);
+    const title = won ? "THE RELICS ARE SAFE" : "TIME HAS RUN OUT";
+    const subtitle = won
+      ? "You escaped with both relics and $" + this.money + "."
+      : "At least one relic remains inside the mansion.";
+    const centerX = this.scale.width / 2;
+    const centerY = this.scale.height / 2;
+    this.add.rectangle(centerX, centerY, 520, 220, 0x101116, 0.96)
+      .setStrokeStyle(2, won ? 0xb79a68 : 0x9b5854)
+      .setScrollFactor(0)
+      .setDepth(600);
+    this.add.text(centerX, centerY - 48, title, {
+      fontFamily: "Georgia, serif",
+      fontSize: "28px",
+      color: won ? "#e8d6ad" : "#c98a82",
+      align: "center"
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(601);
+    this.add.text(centerX, centerY + 16, subtitle + "\nPress R to play again.", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "15px",
+      color: "#d8ccba",
+      align: "center",
+      lineSpacing: 9
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(601);
+  }
+}
