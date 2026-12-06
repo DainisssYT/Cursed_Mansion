@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { BALANCE, ROOMS } from "../../data/gameData";
 import type { PeerRoom } from "../../net/peerRoom.js";
+import type { EntityUpgradeKey } from "../../game/entityProgression.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
 
 interface EntitySceneData {
@@ -33,6 +34,11 @@ export class EntityScene extends Phaser.Scene {
   private abilityText!: Phaser.GameObjects.Text;
   private wispText!: Phaser.GameObjects.Text;
   private hauntText!: Phaser.GameObjects.Text;
+  private upgradeToggleText!: Phaser.GameObjects.Text;
+  private upgradeTitle!: Phaser.GameObjects.Text;
+  private upgradePanel!: Phaser.GameObjects.Graphics;
+  private upgradeTexts: Phaser.GameObjects.Text[] = [];
+  private upgradePanelOpen = false;
   private statusText!: Phaser.GameObjects.Text;
   private roomLabels: Phaser.GameObjects.Text[] = [];
   private noiseDots: EntitySignal[] = [];
@@ -40,6 +46,12 @@ export class EntityScene extends Phaser.Scene {
   private influence: number = BALANCE.entity.startingInfluence;
   private influenceCap: number = BALANCE.entity.influenceCap;
   private dread = 0;
+  private dreadEarned = 0;
+  private upgrades: Record<EntityUpgradeKey, boolean> = {
+    lingeringEcho: false,
+    wispHaste: false,
+    hauntReach: false
+  };
   private wispCooldownMsRemaining = 0;
   private hauntedFurnitureCooldownMsRemaining = 0;
   private remainingMs = BALANCE.round.durationSeconds * 1000;
@@ -92,6 +104,7 @@ export class EntityScene extends Phaser.Scene {
     this.signalGraphic = this.add.graphics().setScrollFactor(0).setDepth(20);
     this.resourcePanel = this.add.graphics().setScrollFactor(0).setDepth(30);
     this.influenceBar = this.add.graphics().setScrollFactor(0).setDepth(32);
+    this.upgradePanel = this.add.graphics().setScrollFactor(0).setDepth(34);
 
     this.titleText = this.addReadableText(22, 16, "THE ENTITY", {
       fontFamily: "Georgia, serif",
@@ -166,6 +179,40 @@ export class EntityScene extends Phaser.Scene {
       letterSpacing: 1
     }).setOrigin(1, 0).setScrollFactor(0).setDepth(41).setInteractive({ useHandCursor: true });
 
+    this.upgradeToggleText = this.addReadableText(0, 0, "U  ·  ENTITY UPGRADES", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "11px",
+      color: "#e5c992",
+      backgroundColor: "#38332a",
+      padding: { x: 10, y: 6 },
+      letterSpacing: 1
+    }).setScrollFactor(0).setDepth(41).setInteractive({ useHandCursor: true });
+    this.upgradeToggleText.on("pointerdown", () => this.setUpgradePanelOpen(!this.upgradePanelOpen));
+
+    this.upgradeTitle = this.addReadableText(0, 0, "MATCH UPGRADES  ·  1–3  ·  RESET NEXT MATCH", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "10px",
+      color: "#e9c991",
+      letterSpacing: 1
+    }).setScrollFactor(0).setDepth(42).setVisible(false);
+
+    const upgradeDefinitions: Array<{ key: EntityUpgradeKey; label: string }> = [
+      { key: "lingeringEcho", label: "1  LINGERING ECHO  ·  +50% noise lifetime" },
+      { key: "wispHaste", label: "2  WISP HASTE  ·  +30 Wisp speed" },
+      { key: "hauntReach", label: "3  HAUNT REACH  ·  +80 charge length" }
+    ];
+    this.upgradeTexts = upgradeDefinitions.map((definition) =>
+      this.addReadableText(0, 0, definition.label, {
+        fontFamily: "Arial, sans-serif",
+        fontSize: "10px",
+        color: "#d8cbb8",
+        backgroundColor: "#28262a",
+        padding: { x: 8, y: 5 }
+      }).setScrollFactor(0).setDepth(42).setInteractive({ useHandCursor: true })
+        .setVisible(false)
+        .on("pointerdown", () => this.requestEntityUpgrade(definition.key))
+    );
+
     this.abilityText.on("pointerdown", () => this.requestEchoPulse());
     this.wispText.on("pointerdown", () => this.requestSummonWisp());
     this.hauntText.on("pointerdown", () => this.requestHauntedFurniture());
@@ -173,6 +220,10 @@ export class EntityScene extends Phaser.Scene {
       pulse: Phaser.Input.Keyboard.KeyCodes.SPACE,
       summon: Phaser.Input.Keyboard.KeyCodes.Q,
       haunt: Phaser.Input.Keyboard.KeyCodes.F,
+      shop: Phaser.Input.Keyboard.KeyCodes.U,
+      upgradeLingeringEcho: Phaser.Input.Keyboard.KeyCodes.ONE,
+      upgradeWispHaste: Phaser.Input.Keyboard.KeyCodes.TWO,
+      upgradeHauntReach: Phaser.Input.Keyboard.KeyCodes.THREE,
       leave: Phaser.Input.Keyboard.KeyCodes.ESC
     }) as Record<string, Phaser.Input.Keyboard.Key>;
 
@@ -198,13 +249,19 @@ export class EntityScene extends Phaser.Scene {
       this.leaveRoom();
       return;
     }
+    if (Phaser.Input.Keyboard.JustDown(this.keys.shop)) {
+      this.setUpgradePanelOpen(!this.upgradePanelOpen);
+    }
 
     // Only the Entity ability request is sent. The Entity never sends, receives,
     // or renders a live Explorer coordinate or an unrestricted world snapshot.
     this.networkRoom.sendInput({
       entityPulse: this.keys.pulse.isDown,
       summonWisp: this.keys.summon.isDown,
-      hauntFurniture: this.keys.haunt.isDown
+      hauntFurniture: this.keys.haunt.isDown,
+      buyLingeringEcho: Phaser.Input.Keyboard.JustDown(this.keys.upgradeLingeringEcho),
+      buyWispHaste: Phaser.Input.Keyboard.JustDown(this.keys.upgradeWispHaste),
+      buyHauntReach: Phaser.Input.Keyboard.JustDown(this.keys.upgradeHauntReach)
     });
     if (this.expeditionEnded) {
       this.statusText.setText("THE EXPEDITION HAS ENDED  ·  ESC TO LEAVE");
@@ -250,6 +307,12 @@ export class EntityScene extends Phaser.Scene {
       if (Number.isFinite(resources.influence)) this.influence = Phaser.Math.Clamp(Number(resources.influence), 0, this.influenceCap);
       if (Number.isFinite(resources.influenceCap)) this.influenceCap = Math.max(1, Number(resources.influenceCap));
       if (Number.isFinite(resources.dread)) this.dread = Math.max(0, Number(resources.dread));
+      if (Number.isFinite(resources.dreadEarned)) this.dreadEarned = Math.max(0, Number(resources.dreadEarned));
+      this.upgrades = {
+        lingeringEcho: resources.lingeringEcho === true,
+        wispHaste: resources.wispHaste === true,
+        hauntReach: resources.hauntReach === true
+      };
       if (Number.isFinite(resources.wispCooldownMsRemaining)) {
         this.wispCooldownMsRemaining = Math.max(0, Number(resources.wispCooldownMsRemaining));
       }
@@ -340,6 +403,7 @@ export class EntityScene extends Phaser.Scene {
 
     this.influenceText.setPosition(panelX + 14, panelY + 9);
     this.dreadText.setPosition(panelX + 14, panelY + 37);
+    this.upgradeToggleText.setPosition(22, height - 154);
     this.hauntText.setPosition(width - 22, height - 134);
     this.abilityText.setPosition(width - 22, height - 88);
     this.wispText.setPosition(width - 22, height - 42);
@@ -347,6 +411,7 @@ export class EntityScene extends Phaser.Scene {
     this.infoText.setPosition(22, 50);
     this.titleText.setPosition(22, 16);
     this.drawResourceBar(panelX + 150, panelY + 16, Math.max(40, panelWidth - 330));
+    this.layoutUpgradePanel(width, height);
   }
 
   private drawResourceBar(x: number, y: number, width: number): void {
@@ -397,8 +462,10 @@ export class EntityScene extends Phaser.Scene {
     this.roomText.setText("ROOM  " + this.roomCode);
     this.timeText.setText(timeLabel);
     this.influenceText.setText("INFLUENCE  " + Math.floor(this.influence) + "/" + this.influenceCap);
-    this.dreadText.setText("DREAD  " + Math.floor(this.dread));
-    if (this.dread < BALANCE.entity.wispUnlockDread) {
+    this.dreadText.setText(
+      "DREAD  " + Math.floor(this.dread) + " SPENDABLE  ·  " + Math.floor(this.dreadEarned) + " EARNED"
+    );
+    if (this.dreadEarned < BALANCE.entity.wispUnlockDread) {
       this.wispText.setText("Q  ·  WISP LOCKED  ·  " + BALANCE.entity.wispUnlockDread + " DREAD");
     } else if (this.wispCooldownMsRemaining > 0) {
       this.wispText.setText("WISP COOLDOWN  ·  " + Math.ceil(this.wispCooldownMsRemaining / 1000) + "s");
@@ -408,7 +475,7 @@ export class EntityScene extends Phaser.Scene {
       this.wispText.setText("Q  ·  SUMMON WISP  ·  " + BALANCE.entity.wispInfluenceCost + " INFLUENCE");
     }
 
-    if (this.dread < BALANCE.entity.hauntedFurnitureUnlockDread) {
+    if (this.dreadEarned < BALANCE.entity.hauntedFurnitureUnlockDread) {
       this.hauntText.setText(
         "F  ·  FURNITURE LOCKED  ·  " + BALANCE.entity.hauntedFurnitureUnlockDread + " DREAD"
       );
@@ -433,6 +500,7 @@ export class EntityScene extends Phaser.Scene {
       this.scale.height - 90 + 16,
       Math.max(40, Math.min(this.scale.width < 960 ? 220 : 520, this.scale.width - 44) - 330)
     );
+    this.refreshUpgradeUi();
   }
 
   private requestEchoPulse(): void {
@@ -447,8 +515,8 @@ export class EntityScene extends Phaser.Scene {
 
   private requestSummonWisp(): void {
     if (!this.networkRoom || this.leaving || this.expeditionEnded) return;
-    if (this.dread < BALANCE.entity.wispUnlockDread) {
-      this.statusText.setText("Wisp unlocks at " + BALANCE.entity.wispUnlockDread + " Dread.");
+    if (this.dreadEarned < BALANCE.entity.wispUnlockDread) {
+      this.statusText.setText("Wisp unlocks at " + BALANCE.entity.wispUnlockDread + " lifetime Dread.");
       return;
     }
     if (this.wispCooldownMsRemaining > 0) {
@@ -465,9 +533,9 @@ export class EntityScene extends Phaser.Scene {
 
   private requestHauntedFurniture(): void {
     if (!this.networkRoom || this.leaving || this.expeditionEnded) return;
-    if (this.dread < BALANCE.entity.hauntedFurnitureUnlockDread) {
+    if (this.dreadEarned < BALANCE.entity.hauntedFurnitureUnlockDread) {
       this.statusText.setText(
-        "Haunted furniture unlocks at " + BALANCE.entity.hauntedFurnitureUnlockDread + " Dread."
+        "Haunted furniture unlocks at " + BALANCE.entity.hauntedFurnitureUnlockDread + " lifetime Dread."
       );
       return;
     }
@@ -489,6 +557,87 @@ export class EntityScene extends Phaser.Scene {
     }
     this.networkRoom.sendInput({ hauntFurniture: true });
     this.statusText.setText("A nearby table is charging toward a recent noise. Explorers have 1.2 seconds to react.");
+  }
+
+  private setUpgradePanelOpen(open: boolean): void {
+    this.upgradePanelOpen = open;
+    this.layoutUpgradePanel(this.scale.width, this.scale.height);
+  }
+
+  private layoutUpgradePanel(width: number, height: number): void {
+    if (!this.upgradePanel || !this.upgradeTitle || !this.upgradeToggleText) return;
+    const panelWidth = Math.min(390, width - 44);
+    const panelX = 22;
+    const panelY = Math.max(76, height - 330);
+    const panelHeight = 142;
+
+    this.upgradePanel.clear();
+    this.upgradePanel.setVisible(this.upgradePanelOpen);
+    this.upgradeTitle.setVisible(this.upgradePanelOpen);
+    this.upgradeTitle.setPosition(panelX + 14, panelY + 10);
+
+    if (this.upgradePanelOpen) {
+      this.upgradePanel.fillStyle(0x17151a, 0.97);
+      this.upgradePanel.fillRoundedRect(panelX, panelY, panelWidth, panelHeight, 8);
+      this.upgradePanel.lineStyle(1, 0x9a805d, 0.9);
+      this.upgradePanel.strokeRoundedRect(panelX, panelY, panelWidth, panelHeight, 8);
+    }
+
+    this.upgradeTexts.forEach((text, index) => {
+      text.setPosition(panelX + 12, panelY + 35 + index * 32);
+      text.setVisible(this.upgradePanelOpen);
+      text.setFixedSize(panelWidth - 24, 26);
+    });
+  }
+
+  private refreshUpgradeUi(): void {
+    if (!this.upgradeTitle?.active) return;
+    this.upgradeTitle.setText("MATCH UPGRADES  ·  U TO CLOSE  ·  RESET AFTER MATCH");
+
+    const rows: Array<{ key: EntityUpgradeKey; cost: number; label: string }> = [
+      { key: "lingeringEcho", cost: BALANCE.entity.lingeringEchoCost, label: "1  LINGERING ECHO  ·  +50% noise lifetime" },
+      { key: "wispHaste", cost: BALANCE.entity.wispHasteCost, label: "2  WISP HASTE  ·  +30 Wisp speed" },
+      { key: "hauntReach", cost: BALANCE.entity.hauntReachCost, label: "3  HAUNT REACH  ·  +80 charge length" }
+    ];
+
+    rows.forEach((row, index) => {
+      const owned = this.upgrades[row.key] === true;
+      const affordable = this.dread >= row.cost;
+      const suffix = owned
+        ? "  ·  OWNED"
+        : affordable
+          ? "  ·  BUY FOR " + row.cost + " DREAD"
+          : "  ·  NEED " + (row.cost - Math.floor(this.dread)) + " MORE DREAD";
+      const text = this.upgradeTexts[index];
+      text.setText(row.label + suffix);
+      text.setColor(owned ? "#a8d0aa" : affordable ? "#f0d7b1" : "#aaa09a");
+      text.setAlpha(owned ? 0.82 : affordable ? 1 : 0.72);
+    });
+  }
+
+  private requestEntityUpgrade(key: EntityUpgradeKey): void {
+    if (!this.networkRoom || this.leaving || this.expeditionEnded) return;
+    const costs: Record<EntityUpgradeKey, number> = {
+      lingeringEcho: BALANCE.entity.lingeringEchoCost,
+      wispHaste: BALANCE.entity.wispHasteCost,
+      hauntReach: BALANCE.entity.hauntReachCost
+    };
+    if (this.upgrades[key]) {
+      this.statusText.setText("That upgrade is already active for this match.");
+      return;
+    }
+    if (this.dread < costs[key]) {
+      this.statusText.setText("Not enough spendable Dread for that upgrade.");
+      return;
+    }
+
+    const actions = {
+      lingeringEcho: { buyLingeringEcho: true },
+      wispHaste: { buyWispHaste: true },
+      hauntReach: { buyHauntReach: true }
+    } as const;
+    this.networkRoom.sendInput(actions[key]);
+    this.statusText.setText("Upgrade purchase requested. The host will confirm it in your Dread total.");
   }
 
   private leaveRoom(): void {
