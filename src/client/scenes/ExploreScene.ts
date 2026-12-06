@@ -1632,7 +1632,7 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private activateEntityPulse(): void {
-    if (this.networkMode !== "host" || !this.networkRoom) return;
+    if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;
     if (this.entityInfluence < BALANCE.entity.echoPulseCost) return;
 
     const now = this.time.now;
@@ -1649,7 +1649,7 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private activateEntityWisp(): void {
-    if (this.networkMode !== "host" || !this.networkRoom) return;
+    if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;
     const now = this.time.now;
 
     if (this.entityDread < BALANCE.entity.wispUnlockDread) return;
