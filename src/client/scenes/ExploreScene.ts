@@ -1145,6 +1145,8 @@ export class ExploreScene extends Phaser.Scene {
         remote.lastMode = downed ? "DOWNED" : respawning ? "RESPAWNING" : stunned ? "STUNNED" : "Resting";
       }
 
+      if (!respawning) this.discoverRoomAtPosition(sprite.x, sprite.y);
+
       if (!downed && !respawning) {
         const staminaState = updateStamina(
           remote.stamina,
@@ -1515,6 +1517,14 @@ export class ExploreScene extends Phaser.Scene {
 
     if (Number.isFinite(snapshot.teamMoney)) this.money = Math.max(0, Number(snapshot.teamMoney));
     if (snapshot.gateUnlocked === true && !this.gateUnlocked) this.applyGateUnlocked();
+    if (Array.isArray(snapshot.discoveredRooms)) {
+      this.exploredRooms = new Set(
+        snapshot.discoveredRooms.filter((id): id is number =>
+          Number.isInteger(id) && Number(id) >= 0 && Number(id) < ROOMS.length
+        )
+      );
+      if (this.mapOpen) this.refreshMap();
+    }
 
     const threats = Array.isArray(snapshot.visibleThreats)
       ? snapshot.visibleThreats as Array<Record<string, unknown>>
@@ -2421,20 +2431,30 @@ export class ExploreScene extends Phaser.Scene {
     }
   }
 
-  private revealCurrentRoom(): void {
+  private discoverRoomAtPosition(x: number, y: number): number | null {
     const index = roomIndexAtPosition(
-      this.player.x,
-      this.player.y,
+      x,
+      y,
       BALANCE.world.roomWidth,
       BALANCE.world.roomHeight,
       BALANCE.world.columns,
       BALANCE.world.rows
     );
-    if (index === null || this.exploredRooms.has(index)) return;
+    if (index === null || this.exploredRooms.has(index)) return null;
 
     this.exploredRooms.add(index);
-    this.refreshMap();
-    this.showMessage("Discovered: " + ROOMS[index].name, 1800);
+    if (this.mapOpen) this.refreshMap();
+    return index;
+  }
+
+  private revealCurrentRoom(): void {
+    // Network guests do not author map discoveries locally. The host detects
+    // every Explorer's room entries and sends one shared team map in snapshots.
+    if (this.networkMode === "client") return;
+    const index = this.discoverRoomAtPosition(this.player.x, this.player.y);
+    if (index !== null) {
+      this.showMessage("Discovered: " + ROOMS[index].name, 1800);
+    }
   }
 
   private nearestLoot(): LootObject | null {
