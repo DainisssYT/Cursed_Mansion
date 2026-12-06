@@ -114,7 +114,7 @@ export class ExploreScene extends Phaser.Scene {
 
     // The mask leaves a small area around the Explorer and the flashlight beam clear.
     // Everything outside those shapes stays covered by dense darkness.
-    this.visionMaskGraphic = this.make.graphics({ x: 0, y: 0, add: false });
+    this.visionMaskGraphic = this.make.graphics({ x: 0, y: 0 });
     this.visionMask = this.visionMaskGraphic.createGeometryMask();
     this.visionMask.invertAlpha = true;
     this.darkness = this.add.rectangle(
