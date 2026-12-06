@@ -19,9 +19,14 @@ import { getEchoPulseTarget } from "../src/game/entitySignals.js";
 import {
   canWispHit,
   createWispState,
+  findNearestWispNoise,
   getWispNextPosition,
   recordWispHit
 } from "../src/game/wisp.js";
+import {
+  getHauntedFurnitureLane,
+  isWithinHauntedFurnitureSweep
+} from "../src/game/hauntedFurniture.js";
 import { claimLoot, dropLoot, secureLoot } from "../src/game/teamLoot.js";
 import { getDropPosition } from "../src/game/lootDrop.js";
 import {
@@ -1239,4 +1244,142 @@ test("Explorer snapshots include temporary Wisp markers but Entity snapshots nev
   const entity = createRoleFilteredSnapshot(state, ROLES.ENTITY);
   assert.equal("visibleThreats" in entity, false);
   assert.equal(entity.entityResources.wispCooldownMsRemaining, 45_000);
+});
+
+
+test("Wisp follows the nearest unexpired noise trace rather than the loudest one", () => {
+  const traces = [
+    { x: 400, y: 100, intensity: 4, createdAt: 90, expiresAt: 200 },
+    { x: 120, y: 130, intensity: 1, createdAt: 80, expiresAt: 200 },
+    { x: 105, y: 100, intensity: 3, createdAt: 95, expiresAt: 99 }
+  ];
+  assert.deepEqual(findNearestWispNoise(traces, 100, 100, 100), {
+    x: 120, y: 130, intensity: 1, createdAt: 80, expiresAt: 200
+  });
+  assert.equal(findNearestWispNoise([], 100, 100, 100), null);
+});
+
+test("Wisp respects revive protection and does not apply its stun when damage is blocked", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  const wispStart = source.indexOf("private updateEntityWisp(time: number, delta: number): void");
+  const wispEnd = source.indexOf("private updateEntityWispGraphic", wispStart);
+  const wispUpdate = source.slice(wispStart, wispEnd);
+  assert.ok(wispUpdate.includes("applyDamage: () => boolean"));
+  assert.ok(wispUpdate.includes("if (!applyDamage()) return;"));
+  assert.ok(wispUpdate.indexOf("if (!applyDamage()) return;") < wispUpdate.indexOf("recordWispHit(currentWisp"));
+  assert.ok(wispUpdate.indexOf("if (!applyDamage()) return;") < wispUpdate.indexOf("applyStun();"));
+});
+
+test("haunted furniture aims from a room table toward a selected noise using a cardinal lane", () => {
+  const lane = getHauntedFurnitureLane(
+    { x: 210, y: 150 },
+    { x: 500, y: 180 },
+    240,
+    48
+  );
+  assert.deepEqual(lane, { x: 210, y: 150, dx: 1, dy: 0, length: 240, width: 48 });
+
+  const vertical = getHauntedFurnitureLane(
+    { x: 210, y: 150 },
+    { x: 220, y: 500 },
+    240,
+    48
+  );
+  assert.deepEqual(vertical, { x: 210, y: 150, dx: 0, dy: 1, length: 240, width: 48 });
+  assert.equal(getHauntedFurnitureLane(null, { x: 0, y: 0 }, 240, 48), null);
+});
+
+test("haunted furniture sweep hits only points in the advancing lane segment", () => {
+  const lane = getHauntedFurnitureLane(
+    { x: 100, y: 100 },
+    { x: 300, y: 100 },
+    240,
+    48
+  );
+  assert.equal(isWithinHauntedFurnitureSweep({ x: 150, y: 120 }, lane, 35, 65), true);
+  assert.equal(isWithinHauntedFurnitureSweep({ x: 150, y: 140 }, lane, 35, 65), false);
+  assert.equal(isWithinHauntedFurnitureSweep({ x: 180, y: 100 }, lane, 35, 65), false);
+  assert.equal(isWithinHauntedFurnitureSweep({ x: 280, y: 100 }, lane, 35, 65), false);
+});
+
+test("haunted furniture is an edge-triggered Entity-only input", async () => {
+  const [protocol, scene, entity] = await Promise.all([
+    readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8")
+  ]);
+  assert.ok(protocol.includes('"hauntFurniture"'));
+  const input = createInputMessage(40, { hauntFurniture: true });
+  assert.equal(isValidInputMessage(input), true);
+  assert.equal(input.keys.hauntFurniture, true);
+  assert.equal(isValidInputMessage({ ...input, x: 500, y: 200 }), false);
+  assert.equal(getPressedNetworkActions(input.keys, {}).hauntFurniture, true);
+  assert.equal(getPressedNetworkActions(input.keys, input.keys).hauntFurniture, false);
+  assert.ok(scene.includes("if (pressed.hauntFurniture) this.activateHauntedFurniture()"));
+  assert.ok(scene.includes("private activateHauntedFurniture(): void"));
+  assert.ok(scene.includes("private updateHauntedFurnitureAttack(time: number): void"));
+  assert.ok(entity.includes("hauntFurniture: this.keys.haunt.isDown"));
+  assert.ok(entity.includes("private requestHauntedFurniture(): void"));
+  assert.ok(entity.includes("F  ·  HAUNT FURNITURE"));
+});
+
+test("haunted furniture uses plan balance and only damages through a visible, unblocked lane", async () => {
+  const [balance, scene] = await Promise.all([
+    readFile(new URL("../src/data/gameData.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8")
+  ]);
+  assert.ok(balance.includes("hauntedFurnitureUnlockDread: 60"));
+  assert.ok(balance.includes("hauntedFurnitureInfluenceCost: 30"));
+  assert.ok(balance.includes("hauntedFurnitureCooldownMs: 25_000"));
+  assert.ok(balance.includes("hauntedFurnitureWarningMs: 1_200"));
+  assert.ok(balance.includes("hauntedFurnitureChargeSpeed: 420"));
+  assert.ok(balance.includes("hauntedFurnitureDamage: 30"));
+  assert.ok(balance.includes("hauntedFurnitureKnockback: 56"));
+  assert.ok(scene.includes("isPointBlockedByWalls(attack.x, attack.y, x, y, walls)"));
+  assert.ok(scene.includes("attack.hitPlayerIds.push(playerId)"));
+  assert.ok(scene.includes("this.applyLocalDamage(BALANCE.entity.hauntedFurnitureDamage, \"haunted furniture\")"));
+  assert.ok(scene.includes("this.applyRemoteDamage(remote, BALANCE.entity.hauntedFurnitureDamage, \"haunted furniture\")"));
+});
+
+test("Explorer snapshots receive temporary furniture warnings but Entity snapshots never receive threat details", () => {
+  const state = {
+    sequence: 70,
+    serverTime: 50_000,
+    remainingMs: 180_000,
+    rooms: [],
+    noiseDots: [],
+    visibleThreats: [{
+      id: "haunt-1",
+      kind: "haunted-furniture",
+      x: 420,
+      y: 300,
+      dx: 1,
+      dy: 0,
+      length: 240,
+      width: 48,
+      state: "warning",
+      warningEndsAt: 51_200,
+      chargeEndsAt: 51_771,
+      expiresAt: 52_221
+    }],
+    entityResources: {
+      influence: 40,
+      influenceCap: 100,
+      dread: 75,
+      wispCooldownMsRemaining: 2_000,
+      hauntedFurnitureCooldownMsRemaining: 25_000
+    },
+    gameEnded: false
+  };
+
+  const explorer = createRoleFilteredSnapshot(state, ROLES.EXPLORER);
+  assert.equal(explorer.visibleThreats[0].kind, "haunted-furniture");
+  assert.equal(explorer.visibleThreats[0].warningEndsAt, 51_200);
+  assert.equal(explorer.visibleThreats[0].dx, 1);
+
+  const entity = createRoleFilteredSnapshot(state, ROLES.ENTITY);
+  assert.equal("visibleThreats" in entity, false);
+  assert.equal("players" in entity, false);
+  assert.equal("loot" in entity, false);
+  assert.equal(entity.entityResources.hauntedFurnitureCooldownMsRemaining, 25_000);
 });
