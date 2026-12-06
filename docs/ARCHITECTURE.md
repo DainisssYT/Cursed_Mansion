@@ -20,6 +20,16 @@ Vite's base path is /Cursed_Mansion/ because the Pages project URL includes the 
 
 The current code uses src/client/scenes for the menu and Explorer prototype, with balance and loot definitions in src/data/gameData.ts. Simulation and networking modules are intentionally next steps; avoid putting netcode directly in scenes when they are added.
 
+## Networking foundation
+
+The first networking layer lives in `src/net/protocol.js` and is deliberately independent of Phaser and PeerJS. It defines four-letter room codes, stable PeerJS room IDs, versioned join/input messages, server-side role assignment, and allowlisted snapshots.
+
+Clients send input requests only (movement/action keys and a sequence number). The host must associate each connection with a host-assigned player ID, validate every message, simulate movement and actions, and never trust client-supplied position, health, inventory, money, or progression values.
+
+`createRoleFilteredSnapshot` constructs snapshots separately for each viewer role. Explorer snapshots can contain teammate positions and Explorer information. Entity snapshots contain the mansion outline, noise dots, temporary spotted positions, and Entity resources; they intentionally have no `players`, `loot`, or discovered-room fields. Keep this allowlist approach when adding fields.
+
+This is protocol groundwork, not a finished online lobby. The next networking slice is to connect PeerJS, add the create/join lobby flow, and drive the Explorer simulation from host-validated inputs at the planned 15–20 Hz snapshot rate. Test the live connection with two browser tabs or devices before calling the networking milestone complete.
+
 ## Authority and privacy model for online play
 
 The host browser will run the authoritative simulation. Remote clients send inputs; the host sends snapshots at approximately 15–20 Hz. Do not broadcast a single unrestricted world state.
