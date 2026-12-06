@@ -1645,3 +1645,18 @@ test("Entity gameplay thresholds use lifetime Dread while purchases spend the cu
   assert.ok(scene.includes("BALANCE.entity.hauntedFurnitureLength + this.getEntityUpgradeEffects().hauntedFurnitureLengthBonus"));
   assert.ok(scene.includes("baseDurationMs * this.getEntityUpgradeEffects().noiseLifetimeMultiplier"));
 });
+
+
+test("Entity client resets Dread, upgrade ownership, cooldowns and noise UI state for a new room", async () => {
+  const source = await readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8");
+  const createStart = source.indexOf("create(data: EntitySceneData = {}): void");
+  const createEnd = source.indexOf("this.roomCode = this.networkRoom.roomCode", createStart);
+  const createSetup = source.slice(createStart, createEnd);
+  assert.ok(createSetup.includes("this.snapshotSequence = 0"));
+  assert.ok(createSetup.includes("this.dread = 0"));
+  assert.ok(createSetup.includes("this.dreadEarned = 0"));
+  assert.ok(createSetup.includes("this.upgrades = { lingeringEcho: false, wispHaste: false, hauntReach: false }"));
+  assert.ok(createSetup.includes("this.noiseDots = []"));
+  assert.ok(createSetup.includes("this.temporarySpots = []"));
+  assert.ok(createSetup.includes("this.upgradePanelOpen = false"));
+});
