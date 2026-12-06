@@ -35,8 +35,8 @@ export class EntityScene extends Phaser.Scene {
   private roomLabels: Phaser.GameObjects.Text[] = [];
   private noiseDots: EntitySignal[] = [];
   private temporarySpots: EntitySignal[] = [];
-  private influence = BALANCE.entity.startingInfluence;
-  private influenceCap = BALANCE.entity.influenceCap;
+  private influence: number = BALANCE.entity.startingInfluence;
+  private influenceCap: number = BALANCE.entity.influenceCap;
   private dread = 0;
   private remainingMs = BALANCE.round.durationSeconds * 1000;
   private snapshotSequence = 0;
