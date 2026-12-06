@@ -18,7 +18,7 @@ Vite's base path is /Cursed_Mansion/ because the Pages project URL includes the 
 - public/assets/: art and audio.
 - docs/: design, architecture, and working rules.
 
-The current code uses src/client/scenes for the menu and Explorer prototype, with balance and loot definitions in src/data/gameData.ts. Simulation and networking modules are intentionally next steps; avoid putting netcode directly in scenes when they are added.
+The current code uses src/client/scenes for the menu, online lobby, and Explorer prototype, with balance and loot definitions in src/data/gameData.ts. Keep simulation rules in src/game and PeerJS protocol/connection code in src/net; scenes should only translate input, render snapshots, and display status.
 
 ## Networking foundation
 
@@ -28,7 +28,9 @@ Clients send input requests only (movement/action keys and a sequence number). T
 
 `createRoleFilteredSnapshot` constructs snapshots separately for each viewer role. Explorer snapshots can contain teammate positions and Explorer information. Entity snapshots contain the mansion outline, noise dots, temporary spotted positions, and Entity resources; they intentionally have no `players`, `loot`, or discovered-room fields. Keep this allowlist approach when adding fields.
 
-The room manager can create a room, join by code, assign the available role, receive sequenced input requests, and send role-filtered snapshots. This is connection groundwork, not a finished playable online lobby: the next networking slice is the create/join lobby UI and wiring host-validated inputs into the Explorer simulation at the planned 15–20 Hz snapshot rate. Test the live connection with two browser tabs or devices before calling the networking milestone complete.
+The room manager and Phaser lobby now create and join four-letter rooms. The first online slice starts when another Explorer joins: the host simulates remote Explorer movement and wall collision from sequenced input-only messages, then sends role-filtered snapshots at 15 Hz. Clients interpolate those snapshots rather than deciding their own position. Up to three Explorer seats are supported.
+
+This is not yet a complete networked match. Pickup/drop, loot ownership, selling, purchases, timer/game-over authority, health, revives, Entity abilities, reconnect handling, and live ping/latency display still need to be moved onto the host simulation. Interactions are intentionally host-only in this movement milestone. Test the live connection with two browser tabs or devices before considering the networking milestone complete.
 
 ## Authority and privacy model for online play
 
