@@ -121,7 +121,7 @@ export class ExploreScene extends Phaser.Scene {
   private nextNetworkSnapshotAt = 0;
   private networkPlayerCount = 1;
   private entityInputKeys: Record<string, boolean> = {};
-  private entityInfluence = BALANCE.entity.startingInfluence;
+  private entityInfluence: number = BALANCE.entity.startingInfluence;
   private entityDread = 0;
   private nextEntityDreadAt = BALANCE.entity.dreadGainIntervalMs;
   private nextEntitySpotId = 0;
