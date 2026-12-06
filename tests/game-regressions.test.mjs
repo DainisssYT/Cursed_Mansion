@@ -242,7 +242,7 @@ test("carried loot stays visible at the player's position and G drops it back in
   assert.ok(source.includes("private updateCarriedLootVisual(): void"));
   assert.ok(source.includes("this.player.x + Math.cos(this.flashlightAngle) * carryOffset + 2"));
   assert.ok(source.includes("private dropCarried(): void"));
-  assert.ok(source.includes('item.state = "world"'));
+  assert.ok(source.includes("dropLoot(item, this.networkRoom?.localPlayer.id, dropPoint.x, dropPoint.y)"));
   assert.ok(source.includes(".setDepth(62)"));
 });
 
