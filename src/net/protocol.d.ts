@@ -52,3 +52,20 @@ export function assignAvailableRole(
   requestedRole: string
 ): "explorer" | "entity" | null;
 export function createRoleFilteredSnapshot(state: Record<string, unknown>, viewerRole: string): Record<string, unknown> | null;
+
+export interface NetworkAbilityMessage {
+  version: number;
+  type: "ability";
+  sequence: number;
+  ability: "barricade";
+  targetX: number;
+  targetY: number;
+}
+
+export function createAbilityMessage(
+  sequence: number,
+  ability: "barricade",
+  target: { x: number; y: number }
+): NetworkAbilityMessage | null;
+
+export function isValidAbilityMessage(message: unknown): message is NetworkAbilityMessage;
