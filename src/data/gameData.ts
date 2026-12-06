@@ -1,7 +1,11 @@
+import { ROOMS } from "./rooms.js";
+
+export { ROOMS };
+
 export const BALANCE = {
   world: {
-    columns: 3,
-    rows: 2,
+    columns: 4,
+    rows: 3,
     roomWidth: 420,
     roomHeight: 300,
     outsideHeight: 160,
@@ -51,69 +55,17 @@ export interface LootDefinition {
   description: string;
 }
 
-export const ROOMS = [
-  { id: "foyer", name: "Entrance Hall", wing: "Front Wing", column: 0, row: 0 },
-  { id: "study", name: "The Study", wing: "Front Wing", column: 1, row: 0 },
-  { id: "gallery", name: "Portrait Gallery", wing: "Sealed Wing", column: 2, row: 0 },
-  { id: "dining", name: "Dining Room", wing: "Front Wing", column: 0, row: 1 },
-  { id: "library", name: "Old Library", wing: "Front Wing", column: 1, row: 1 },
-  { id: "music", name: "Music Room", wing: "Sealed Wing", column: 2, row: 1 }
-] as const;
-
 export const LOOT: LootDefinition[] = [
-  {
-    id: "candlestick",
-    name: "Silver Candlestick",
-    kind: "valuable",
-    value: 100,
-    x: 210,
-    y: 145,
-    icon: "genericItem_color_003.png",
-    room: 0,
-    description: "A tarnished silver candlestick. The van trader will pay for it."
-  },
-  {
-    id: "vase",
-    name: "Porcelain Vase",
-    kind: "valuable",
-    value: 110,
-    x: 635,
-    y: 125,
-    icon: "genericItem_color_049.png",
-    room: 1,
-    description: "An expensive vase. Try not to drop it."
-  },
-  {
-    id: "painting",
-    name: "Old Family Painting",
-    kind: "valuable",
-    value: 120,
-    x: 625,
-    y: 435,
-    icon: "genericItem_color_021.png",
-    room: 4,
-    description: "A portrait with eyes that seem to follow you."
-  },
-  {
-    id: "mirror",
-    name: "Cursed Mirror",
-    kind: "relic",
-    value: 0,
-    x: 1050,
-    y: 140,
-    icon: "genericItem_color_016.png",
-    room: 2,
-    description: "A relic. Do not sell it; bring it safely back to the van."
-  },
-  {
-    id: "music-box",
-    name: "Silent Music Box",
-    kind: "relic",
-    value: 0,
-    x: 1050,
-    y: 440,
-    icon: "genericItem_color_001.png",
-    room: 5,
-    description: "The box has no keyhole, yet something inside keeps turning."
-  }
+  { id: "candlestick", name: "Silver Candlestick", kind: "valuable", value: 100, x: 210, y: 145, icon: "genericItem_color_003.png", room: 0, description: "A tarnished silver candlestick. The van trader will pay for it." },
+  { id: "vase", name: "Porcelain Vase", kind: "valuable", value: 110, x: 635, y: 125, icon: "genericItem_color_049.png", room: 1, description: "An expensive vase. Try not to drop it." },
+  { id: "brass-compass", name: "Brass Navigator's Compass", kind: "valuable", value: 95, x: 1050, y: 145, icon: "genericItem_color_021.png", room: 2, description: "A heavy brass compass with a scratched glass face." },
+  { id: "mirror", name: "Cursed Mirror", kind: "relic", value: 0, x: 1470, y: 140, icon: "genericItem_color_016.png", room: 3, description: "A relic. Do not sell it; bring it safely back to the van." },
+  { id: "mantel-clock", name: "Antique Mantel Clock", kind: "valuable", value: 120, x: 210, y: 435, icon: "genericItem_color_035.png", room: 4, description: "An elaborate clock that has not ticked in decades." },
+  { id: "silver-bowl", name: "Silver Serving Bowl", kind: "valuable", value: 100, x: 635, y: 435, icon: "genericItem_color_027.png", room: 5, description: "A tarnished silver bowl, still worth a good amount." },
+  { id: "telescope", name: "Brass Telescope", kind: "valuable", value: 115, x: 1050, y: 435, icon: "genericItem_color_041.png", room: 6, description: "A brass telescope with a cracked eyepiece." },
+  { id: "music-box", name: "Silent Music Box", kind: "valuable", value: 105, x: 1470, y: 440, icon: "genericItem_color_001.png", room: 7, description: "A delicate music box that plays without being wound." },
+  { id: "portrait-miniature", name: "Portrait Miniature", kind: "valuable", value: 90, x: 210, y: 735, icon: "genericItem_color_012.png", room: 8, description: "A tiny painted portrait in a gold frame." },
+  { id: "gramophone", name: "Pocket Gramophone", kind: "valuable", value: 125, x: 635, y: 735, icon: "genericItem_color_018.png", room: 9, description: "A portable gramophone with a surprisingly clear horn." },
+  { id: "ceremonial-censer", name: "Ceremonial Censer", kind: "valuable", value: 110, x: 1050, y: 735, icon: "genericItem_color_028.png", room: 10, description: "An ornate censer, heavy with old incense." },
+  { id: "chapel-relic", name: "Chapel Reliquary", kind: "relic", value: 0, x: 1470, y: 740, icon: "genericItem_color_016.png", room: 11, description: "A second relic. Carry it back to the van without selling it." }
 ];
