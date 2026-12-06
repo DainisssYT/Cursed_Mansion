@@ -26,7 +26,7 @@ This is deliberately an early playable slice, not yet the complete multiplayer M
 
 - WASD or arrow keys: move.
 - Hold Shift: sneak quietly.
-- Hold Ctrl: sprint while stamina remains.
+- Hold C: sprint while stamina remains.
 - Aim with the mouse: point the flashlight.
 - F: toggle flashlight.
 - E: pick up an object, or return the carried object at the van.
@@ -36,9 +36,9 @@ This is deliberately an early playable slice, not yet the complete multiplayer M
 
 ## Sight and fog
 
-- Explorers have only a small ambient sight radius around themselves. The rest of the mansion is covered by dense fog.
-- A flashlight reveals a directional cone, not the whole room. Valuables and relics stay hidden until an Explorer gets close or a flashlight illuminates them.
-- An illuminated item is only visible again while it is in the Explorer's current beam or small local sight radius; item discovery never creates a map-wide outline.
+- Explorers have only a small ambient sight radius around themselves. A dense CanvasTexture fog layer obscures the rest of the mansion on both WebGL and Canvas renderers.
+- A flashlight cuts a directional cone through the fog, not the whole room. Valuables and relics stay hidden until an Explorer gets close or a flashlight illuminates them.
+- Once illuminated, an item remains visible only while it is in the current beam or the Explorer's small local sight radius; discovery never creates a map-wide outline.
 - The Entity must also use limited, role-specific vision when its playable scene is introduced. Its normal information remains noise events and temporary spots, not live Explorer positions or an omniscient view.
 
 ## Design guardrails

@@ -2,21 +2,29 @@ import Phaser from "phaser";
 import { MenuScene } from "./client/scenes/MenuScene";
 import { ExploreScene } from "./client/scenes/ExploreScene";
 
-// Ctrl/Meta + game keys (for example Ctrl+S, Ctrl+W, or Ctrl+D) can trigger
-// browser save, close-tab, and bookmark commands while sprinting/moving.
-// Cancel only combinations that use a key bound by the game; Phaser still
-// receives the key event and can process the gameplay input.
-const gameplayKeys = new Set([
-  "w", "a", "s", "d",
-  "arrowup", "arrowdown", "arrowleft", "arrowright",
-  "shift", "e", "f", "m", "b", "r"
+// Some browser-level shortcuts overlap with the game's WASD controls
+// (Ctrl+W closes a tab, Ctrl+D bookmarks, Ctrl+S saves, Ctrl+R reloads).
+// Sprint uses C instead of Ctrl so players never need a browser modifier
+// while moving. Also cancel modifier shortcuts on game-bound physical keys
+// whenever the browser exposes a cancelable key event. Do not stop propagation:
+// Phaser must still receive the movement key.
+const gameKeyCodes = new Set([
+  "KeyW", "KeyA", "KeyS", "KeyD",
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+  "ShiftLeft", "ShiftRight",
+  "KeyE", "KeyF", "KeyM", "KeyB", "KeyR", "KeyC"
 ]);
 
-window.addEventListener("keydown", (event: KeyboardEvent) => {
+const preventBrowserGameShortcuts = (event: KeyboardEvent): void => {
   if (!(event.ctrlKey || event.metaKey)) return;
-  if (!gameplayKeys.has(event.key.toLowerCase())) return;
-  event.preventDefault();
-}, { capture: true });
+  if (!gameKeyCodes.has(event.code)) return;
+  if (event.cancelable) event.preventDefault();
+};
+
+window.addEventListener("keydown", preventBrowserGameShortcuts, {
+  capture: true,
+  passive: false
+});
 
 const game = new Phaser.Game({
   type: Phaser.AUTO,

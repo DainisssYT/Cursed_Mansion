@@ -18,7 +18,9 @@ export const BALANCE = {
     flashlightAngleDegrees: 70
   },
   vision: {
-    darknessAlpha: 0.9,
+    darknessAlpha: 0.94,
+    textureScale: 0.5,
+    refreshIntervalMs: 1000 / 30,
     explorer: {
       ambientRadius: 88,
       itemProximityRadius: 58

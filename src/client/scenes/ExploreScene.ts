@@ -26,10 +26,11 @@ export class ExploreScene extends Phaser.Scene {
   private message!: Phaser.GameObjects.Text;
   private mapGraphic!: Phaser.GameObjects.Graphics;
   private mapLabel!: Phaser.GameObjects.Text;
-  private darkness!: Phaser.GameObjects.Rectangle;
-  private visionMaskGraphic!: Phaser.GameObjects.Graphics;
-  private visionMask!: Phaser.Display.Masks.GeometryMask;
+  private fogTexture!: Phaser.Textures.CanvasTexture;
+  private fogContext!: CanvasRenderingContext2D;
+  private fogImage!: Phaser.GameObjects.Image;
   private flashlightGraphic!: Phaser.GameObjects.Graphics;
+  private nextFogRefreshAt = 0;
   private flashlightAngle = 0;
   private mapOpen = false;
   private flashlightOn = true;
@@ -104,7 +105,7 @@ export class ExploreScene extends Phaser.Scene {
       arrowLeft: Phaser.Input.Keyboard.KeyCodes.LEFT,
       arrowRight: Phaser.Input.Keyboard.KeyCodes.RIGHT,
       sneak: Phaser.Input.Keyboard.KeyCodes.SHIFT,
-      sprint: Phaser.Input.Keyboard.KeyCodes.CTRL,
+      sprint: Phaser.Input.Keyboard.KeyCodes.C,
       interact: Phaser.Input.Keyboard.KeyCodes.E,
       flashlight: Phaser.Input.Keyboard.KeyCodes.F,
       map: Phaser.Input.Keyboard.KeyCodes.M,
@@ -112,18 +113,26 @@ export class ExploreScene extends Phaser.Scene {
       restart: Phaser.Input.Keyboard.KeyCodes.R
     }) as Record<string, Phaser.Input.Keyboard.Key>;
 
-    // The mask leaves a small area around the Explorer and the flashlight beam clear.
-    // Everything outside those shapes stays covered by dense darkness.
-    this.visionMaskGraphic = this.make.graphics({ x: 0, y: 0 });
-    this.visionMask = this.visionMaskGraphic.createGeometryMask();
-    this.visionMask.invertAlpha = true;
-    this.darkness = this.add.rectangle(
-      0, 0, this.worldWidth, this.worldHeight, 0x07080e, BALANCE.vision.darknessAlpha
-    )
+    // Draw fog into its own canvas texture and erase the illuminated areas.
+    // Unlike inverted GeometryMasks, Canvas compositing behaves the same with
+    // both Phaser's WebGL and Canvas renderers.
+    const fogKey = "explorer-vision-fog";
+    if (this.textures.exists(fogKey)) this.textures.remove(fogKey);
+    const fogScale = BALANCE.vision.textureScale;
+    const texture = this.textures.createCanvas(
+      fogKey,
+      Math.ceil(this.worldWidth * fogScale),
+      Math.ceil(this.worldHeight * fogScale)
+    );
+    if (!texture) throw new Error("Could not create the Explorer vision texture.");
+    this.fogTexture = texture;
+    this.fogContext = texture.getContext();
+    this.fogImage = this.add.image(0, 0, fogKey)
       .setOrigin(0)
-      .setDepth(40)
-      .setMask(this.visionMask);
+      .setScale(1 / fogScale)
+      .setDepth(40);
     this.flashlightGraphic = this.add.graphics().setDepth(41);
+    this.redrawFog(0);
 
     this.hud = this.add.text(18, 14, "", {
       fontFamily: "Arial, sans-serif",
@@ -179,6 +188,7 @@ export class ExploreScene extends Phaser.Scene {
 
     this.updateMovement(time, delta);
     this.updateFlashlight();
+    this.redrawFog(time);
     this.updateLootVisibility();
     this.revealCurrentRoom();
     this.updateInteractionPrompt();
@@ -405,14 +415,6 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private updateFlashlight(): void {
-    this.visionMaskGraphic.clear();
-    this.visionMaskGraphic.fillStyle(0xffffff, 1);
-    this.visionMaskGraphic.fillCircle(
-      this.player.x,
-      this.player.y,
-      BALANCE.vision.explorer.ambientRadius
-    );
-
     this.flashlightGraphic.clear();
     if (!this.flashlightOn) return;
 
@@ -423,21 +425,7 @@ export class ExploreScene extends Phaser.Scene {
     const halfAngle = Phaser.Math.DegToRad(BALANCE.explorer.flashlightAngleDegrees / 2);
     const range = BALANCE.explorer.flashlightRange;
 
-    // The flashlight cone is also part of the fog mask, so it reveals the room
-    // instead of merely drawing a translucent shape over an already-visible map.
-    this.visionMaskGraphic.beginPath();
-    this.visionMaskGraphic.moveTo(this.player.x, this.player.y);
-    for (let step = 0; step <= 24; step += 1) {
-      const ray = this.flashlightAngle - halfAngle + (step / 24) * halfAngle * 2;
-      this.visionMaskGraphic.lineTo(
-        this.player.x + Math.cos(ray) * range,
-        this.player.y + Math.sin(ray) * range
-      );
-    }
-    this.visionMaskGraphic.closePath();
-    this.visionMaskGraphic.fillPath();
-
-    // A restrained warm tint makes the active beam readable without washing out art.
+    // Keep a subtle warm cone over the properly cut-out fog below.
     this.flashlightGraphic.fillStyle(0xffdca2, 0.075);
     this.flashlightGraphic.beginPath();
     this.flashlightGraphic.moveTo(this.player.x, this.player.y);
@@ -452,6 +440,75 @@ export class ExploreScene extends Phaser.Scene {
     this.flashlightGraphic.fillPath();
     this.flashlightGraphic.fillStyle(0xffe8be, 0.025);
     this.flashlightGraphic.fillCircle(this.player.x, this.player.y, 36);
+  }
+
+  private redrawFog(time: number): void {
+    // The fog layer is refreshed at 30 FPS to avoid uploading a full-size
+    // texture to the GPU on every game frame.
+    if (time < this.nextFogRefreshAt) return;
+    this.nextFogRefreshAt = time + BALANCE.vision.refreshIntervalMs;
+
+    const context = this.fogContext;
+    const textureScale = BALANCE.vision.textureScale;
+    const width = this.fogTexture.width;
+    const height = this.fogTexture.height;
+    const playerX = this.player.x * textureScale;
+    const playerY = this.player.y * textureScale;
+
+    context.save();
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.globalAlpha = 1;
+    context.globalCompositeOperation = "source-over";
+    context.clearRect(0, 0, width, height);
+    context.fillStyle = `rgba(5, 6, 12, ${BALANCE.vision.darknessAlpha})`;
+    context.fillRect(0, 0, width, height);
+
+    // Destination-out punches genuine transparent sight holes in the fog.
+    // The soft radial edge avoids an abrupt circular wall around the player.
+    context.globalCompositeOperation = "destination-out";
+    const ambientRadius = BALANCE.vision.explorer.ambientRadius * textureScale;
+    const ambient = context.createRadialGradient(
+      playerX, playerY, ambientRadius * 0.12,
+      playerX, playerY, ambientRadius
+    );
+    ambient.addColorStop(0, "rgba(0, 0, 0, 0.98)");
+    ambient.addColorStop(0.72, "rgba(0, 0, 0, 0.94)");
+    ambient.addColorStop(1, "rgba(0, 0, 0, 0)");
+    context.fillStyle = ambient;
+    context.beginPath();
+    context.arc(playerX, playerY, ambientRadius, 0, Math.PI * 2);
+    context.fill();
+
+    if (this.flashlightOn) {
+      const range = BALANCE.explorer.flashlightRange * textureScale;
+      const halfAngle = Phaser.Math.DegToRad(BALANCE.explorer.flashlightAngleDegrees / 2);
+      context.save();
+      context.beginPath();
+      context.moveTo(playerX, playerY);
+      for (let step = 0; step <= 32; step += 1) {
+        const ray = this.flashlightAngle - halfAngle + (step / 32) * halfAngle * 2;
+        context.lineTo(
+          playerX + Math.cos(ray) * range,
+          playerY + Math.sin(ray) * range
+        );
+      }
+      context.closePath();
+      context.clip();
+
+      const beam = context.createRadialGradient(
+        playerX, playerY, ambientRadius * 0.18,
+        playerX, playerY, range
+      );
+      beam.addColorStop(0, "rgba(0, 0, 0, 0.98)");
+      beam.addColorStop(0.88, "rgba(0, 0, 0, 0.96)");
+      beam.addColorStop(1, "rgba(0, 0, 0, 0.78)");
+      context.fillStyle = beam;
+      context.fillRect(0, 0, width, height);
+      context.restore();
+    }
+
+    context.restore();
+    this.fogTexture.refresh();
   }
 
   private isInsideFlashlight(x: number, y: number): boolean {
@@ -604,7 +661,7 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private updateInteractionPrompt(): void {
-    let line = "WASD move  ·  SHIFT sneak  ·  CTRL sprint  ·  F flashlight  ·  M map";
+    let line = "WASD move  ·  SHIFT sneak  ·  C sprint  ·  F flashlight  ·  M map";
     if (this.isAtVan()) {
       line = this.carried
         ? "E  Return " + this.carried.name + " to the van"

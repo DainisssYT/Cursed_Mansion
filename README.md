@@ -22,7 +22,7 @@ Create a production build with npm run build.
 
 - WASD / arrow keys: move.
 - Shift: sneak.
-- Ctrl: sprint.
+- C: sprint (hold).
 - Mouse: aim flashlight.
 - F: flashlight on/off.
 - E: pick up or return an item.
