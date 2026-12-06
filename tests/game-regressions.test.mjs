@@ -16,6 +16,12 @@ import { canSprint, updateStamina } from "../src/game/stamina.js";
 import { restartSceneIfEnded } from "../src/game/runLifecycle.js";
 import { getPressedNetworkActions } from "../src/game/networkActions.js";
 import { getEchoPulseTarget } from "../src/game/entitySignals.js";
+import {
+  canWispHit,
+  createWispState,
+  getWispNextPosition,
+  recordWispHit
+} from "../src/game/wisp.js";
 import { claimLoot, dropLoot, secureLoot } from "../src/game/teamLoot.js";
 import { getDropPosition } from "../src/game/lootDrop.js";
 import {
@@ -1128,4 +1134,108 @@ test("Explorer HUD and prompts show medical inventory, downed timers, and revive
   assert.ok(source.includes("H bandage"));
   assert.ok(source.includes("J medkit"));
   assert.ok(source.includes('"  ·  1 bandage $" + BALANCE.shop.bandagePrice'));
+});
+
+
+test("Wisp state expires after its lifetime and follows noise at its configured speed", () => {
+  const wisp = createWispState("wisp-1", 0, 0, 1000, 25_000);
+  assert.equal(wisp.expiresAt, 26_000);
+
+  const next = getWispNextPosition(0, 0, 200, 0, 1000, 90);
+  assert.deepEqual(next, { x: 90, y: 0 });
+
+  const finalStep = getWispNextPosition(next.x, next.y, 100, 0, 1000, 90);
+  assert.deepEqual(finalStep, { x: 100, y: 0 });
+});
+
+test("Wisp movement slides along a wall instead of crossing it", () => {
+  const next = getWispNextPosition(
+    0, 0, 100, 100, 1000, 90,
+    (_fromX, _fromY, toX) => toX > 40
+  );
+  assert.equal(next.x, 0);
+  assert.ok(next.y > 0);
+  assert.ok(next.y <= 90);
+});
+
+test("Wisp touch cooldown is tracked independently for each Explorer", () => {
+  let wisp = createWispState("wisp-2", 0, 0, 0, 25_000);
+  assert.equal(canWispHit(wisp, "explorer-a", 100, 3000), true);
+  wisp = recordWispHit(wisp, "explorer-a", 100);
+  assert.equal(canWispHit(wisp, "explorer-a", 3099, 3000), false);
+  assert.equal(canWispHit(wisp, "explorer-a", 3100, 3000), true);
+  assert.equal(canWispHit(wisp, "explorer-b", 200, 3000), true);
+});
+
+test("Entity Wisp summon request is an edge-triggered Entity-only input", async () => {
+  const [protocol, scene, entity] = await Promise.all([
+    readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8")
+  ]);
+  assert.ok(protocol.includes('"summonWisp"'));
+  const input = createInputMessage(22, { summonWisp: true });
+  assert.equal(isValidInputMessage(input), true);
+  assert.equal(input.keys.summonWisp, true);
+  assert.equal(isValidInputMessage({ ...input, x: 999, y: 999 }), false);
+  assert.ok(scene.includes("if (pressed.summonWisp) this.activateEntityWisp()"));
+  assert.ok(scene.includes("this.entityDread < BALANCE.entity.wispUnlockDread"));
+  assert.ok(scene.includes("this.entityInfluence < BALANCE.entity.wispInfluenceCost"));
+  assert.ok(entity.includes("summonWisp: this.keys.summon.isDown"));
+  assert.ok(entity.includes("private requestSummonWisp(): void"));
+  assert.ok(entity.includes("Q  ·  SUMMON WISP"));
+});
+
+test("Wisp uses the plan's unlock, Influence cost, cooldown, duration, damage and stun", async () => {
+  const balance = await readFile(new URL("../src/data/gameData.ts", import.meta.url), "utf8");
+  assert.ok(balance.includes("wispUnlockDread: 80"));
+  assert.ok(balance.includes("wispInfluenceCost: 40"));
+  assert.ok(balance.includes("wispSummonCooldownMs: 45_000"));
+  assert.ok(balance.includes("wispDurationMs: 25_000"));
+  assert.ok(balance.includes("wispSpeed: 90"));
+  assert.ok(balance.includes("wispDamage: 25"));
+  assert.ok(balance.includes("wispStunMs: 3_000"));
+  assert.ok(balance.includes("wispTouchRadius: 28"));
+});
+
+test("host Wisp damages and stuns both local and remote Explorers, while snapshots hide it from Entity", async () => {
+  const [scene, protocol] = await Promise.all([
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8")
+  ]);
+  assert.ok(scene.includes("this.applyLocalDamage(BALANCE.entity.wispDamage, \"the Wisp\")"));
+  assert.ok(scene.includes("this.applyLocalStun(BALANCE.entity.wispStunMs)"));
+  assert.ok(scene.includes("this.applyRemoteDamage(remote, BALANCE.entity.wispDamage, \"the Wisp\")"));
+  assert.ok(scene.includes("this.applyRemoteStun(remote, BALANCE.entity.wispStunMs)"));
+  assert.ok(scene.includes("visibleThreats: this.entityWisp"));
+  assert.ok(protocol.includes('snapshot.visibleThreats = pickList'));
+  assert.ok(!protocol.slice(protocol.indexOf("} else {", protocol.indexOf("export function createRoleFilteredSnapshot"))).includes("visibleThreats"));
+});
+
+test("Explorer snapshots include temporary Wisp markers but Entity snapshots never do", () => {
+  const state = {
+    sequence: 2,
+    serverTime: 500,
+    remainingMs: 100_000,
+    rooms: [],
+    noiseDots: [],
+    visibleThreats: [{
+      id: "wisp-1", kind: "wisp", x: 300, y: 240,
+      state: "active", expiresAt: 25_500
+    }],
+    entityResources: {
+      influence: 40, influenceCap: 100, dread: 80,
+      wispCooldownMsRemaining: 45_000
+    },
+    gameEnded: false
+  };
+  const explorer = createRoleFilteredSnapshot(state, ROLES.EXPLORER);
+  assert.deepEqual(explorer.visibleThreats, [{
+    id: "wisp-1", kind: "wisp", x: 300, y: 240,
+    state: "active", expiresAt: 25_500
+  }]);
+
+  const entity = createRoleFilteredSnapshot(state, ROLES.ENTITY);
+  assert.equal("visibleThreats" in entity, false);
+  assert.equal(entity.entityResources.wispCooldownMsRemaining, 45_000);
 });
