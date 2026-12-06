@@ -161,7 +161,7 @@ export class EntityScene extends Phaser.Scene {
     });
 
     this.layoutUi(this.scale.width, this.scale.height);
-    this.scale.on("resize", (size: Phaser.Structs.Size) => this.layoutUi(size.width, size.height));
+    this.scale.on("resize", this.handleResize, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
   }
 
@@ -383,8 +383,12 @@ export class EntityScene extends Phaser.Scene {
     this.scene.start("MenuScene");
   }
 
+  private handleResize(size: Phaser.Structs.Size): void {
+    this.layoutUi(size.width, size.height);
+  }
+
   private handleShutdown(): void {
-    this.scale.off("resize", this.layoutUi, this);
+    this.scale.off("resize", this.handleResize, this);
     if (!this.leaving) this.networkRoom?.close();
   }
 }
