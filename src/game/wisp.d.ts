@@ -2,6 +2,8 @@ export interface WispState {
   id: string;
   x: number;
   y: number;
+  targetX: number;
+  targetY: number;
   expiresAt: number;
   lastHitAtByPlayer: Record<string, number>;
 }
