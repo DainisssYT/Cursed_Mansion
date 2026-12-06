@@ -222,7 +222,7 @@ export class EntityScene extends Phaser.Scene {
       if (Number.isFinite(resources.dread)) this.dread = Math.max(0, Number(resources.dread));
     }
 
-    if (this.remainingMs <= 0) this.expeditionEnded = true;
+    if (this.remainingMs <= 0 || snapshot.gameEnded === true) this.expeditionEnded = true;
     this.updateResourcesUi();
     this.drawSignals(this.time.now);
   }
