@@ -138,8 +138,13 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
   };
 
   if (viewerRole === ROLES.EXPLORER) {
-    snapshot.players = pickList(state.players, ["id", "name", "x", "y", "health", "stamina", "status"]);
-    snapshot.loot = pickList(state.loot, ["id", "x", "y", "kind", "state"]);
+    snapshot.players = pickList(state.players, ["id", "name", "x", "y", "health", "stamina", "status", "carryingId"]);
+    snapshot.loot = pickList(state.loot, ["id", "x", "y", "kind", "state", "carrierId", "lightRevealed"]);
+    snapshot.teamMoney = Number.isFinite(state.teamMoney) ? Math.max(0, state.teamMoney) : 0;
+    snapshot.gateUnlocked = state.gateUnlocked === true;
+    snapshot.securedRelics = Number.isInteger(state.securedRelics) ? Math.max(0, state.securedRelics) : 0;
+    snapshot.gameEnded = state.gameEnded === true;
+    snapshot.explorersWon = state.explorersWon === true;
     snapshot.discoveredRooms = Array.isArray(state.discoveredRooms)
       ? state.discoveredRooms.filter((id) => typeof id === "string" || Number.isInteger(id))
       : [];

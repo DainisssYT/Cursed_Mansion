@@ -1,0 +1,8 @@
+export function getPressedNetworkActions(
+  current?: Record<string, boolean>,
+  previous?: Record<string, boolean>
+): {
+  interact: boolean;
+  drop: boolean;
+  buy: boolean;
+};

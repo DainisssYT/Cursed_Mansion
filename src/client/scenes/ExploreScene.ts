@@ -9,6 +9,8 @@ import {
 import { canSprint, updateStamina } from "../../game/stamina.js";
 import { restartSceneIfEnded } from "../../game/runLifecycle.js";
 import { getDropPosition } from "../../game/lootDrop.js";
+import { getPressedNetworkActions } from "../../game/networkActions.js";
+import { claimLoot, dropLoot, secureLoot } from "../../game/teamLoot.js";
 import type { PeerRoom } from "../../net/peerRoom.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
 
@@ -28,6 +30,7 @@ interface LightPoint {
 
 interface LootObject extends LootDefinition {
   state: "world" | "carried" | "secured";
+  carrierId?: string;
   sprite: Phaser.GameObjects.Image;
   lightRevealed: boolean;
 }
@@ -46,12 +49,14 @@ interface NetworkRemotePlayer {
   sprite: Phaser.GameObjects.Sprite;
   keys: Record<string, boolean>;
   updatedAt: number;
+  health: number;
   stamina: number;
   sprintLocked: boolean;
   lastMode: string;
   targetX: number;
   targetY: number;
   nextNoiseAt: number;
+  carriedItemId?: string;
 }
 
 interface ExploreSceneData {
@@ -66,6 +71,11 @@ export class ExploreScene extends Phaser.Scene {
   private loot: LootObject[] = [];
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private hud!: Phaser.GameObjects.Text;
+  private hudHealthText!: Phaser.GameObjects.Text;
+  private hudStaminaText!: Phaser.GameObjects.Text;
+  private hudPanel!: Phaser.GameObjects.Graphics;
+  private hudBars!: Phaser.GameObjects.Graphics;
+  private health = 100;
   private prompt!: Phaser.GameObjects.Text;
   private message!: Phaser.GameObjects.Text;
   private mapGraphic!: Phaser.GameObjects.Graphics;
@@ -92,6 +102,7 @@ export class ExploreScene extends Phaser.Scene {
   private nextNoiseAt = 0;
   private messageUntil = 0;
   private ended = false;
+  private won = false;
   private lastMode = "Walking";
   private networkRoom: PeerRoom | null = null;
   private networkMode: "host" | "client" | null = null;
@@ -160,6 +171,7 @@ export class ExploreScene extends Phaser.Scene {
     this.flashlightOn = true;
     this.gateUnlocked = false;
     this.money = 0;
+    this.health = 100;
     this.stamina = 100;
     this.sprintLocked = false;
     this.carried = null;
@@ -170,6 +182,7 @@ export class ExploreScene extends Phaser.Scene {
     this.nextNoiseAt = 0;
     this.messageUntil = 0;
     this.ended = false;
+    this.won = false;
     this.restarting = false;
     this.lastMode = "Walking";
     this.remotePlayers.clear();
@@ -245,14 +258,25 @@ export class ExploreScene extends Phaser.Scene {
     this.updateFlashlight();
     this.redrawFog(0);
 
-    this.hud = this.addReadableText(18, 14, "", {
+    this.hudPanel = this.add.graphics().setScrollFactor(0).setDepth(498);
+    this.hudBars = this.add.graphics().setScrollFactor(0).setDepth(501);
+    this.hud = this.addReadableText(0, 0, "", {
       fontFamily: "Arial, sans-serif",
-      fontSize: "15px",
+      fontSize: "13px",
       color: "#f0e2c9",
-      backgroundColor: "#101116cc",
-      padding: { x: 10, y: 8 },
-      lineSpacing: 5
+      lineSpacing: 3
     }).setScrollFactor(0).setDepth(500);
+    this.hudHealthText = this.addReadableText(0, 0, "", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "11px",
+      color: "#e5b3aa"
+    }).setScrollFactor(0).setDepth(502);
+    this.hudStaminaText = this.addReadableText(0, 0, "", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "11px",
+      color: "#e7d09d"
+    }).setScrollFactor(0).setDepth(502);
+    this.layoutHud(this.scale.width, this.scale.height);
 
     this.prompt = this.addReadableText(this.scale.width / 2, this.scale.height - 44, "", {
       fontFamily: "Arial, sans-serif",
@@ -279,11 +303,13 @@ export class ExploreScene extends Phaser.Scene {
       letterSpacing: 2
     }).setScrollFactor(0).setDepth(506);
     this.refreshMap();
+    this.layoutMapLabel(this.scale.width, this.scale.height);
 
     this.scale.on("resize", (size: Phaser.Structs.Size) => {
-      this.prompt.setPosition(size.width / 2, size.height - 44);
+      this.layoutHud(size.width, size.height);
+      this.prompt.setPosition(size.width / 2, size.height - 36);
       this.message.setPosition(size.width / 2, size.height * 0.23);
-      this.mapLabel.setPosition(size.width - 190, 18);
+      this.layoutMapLabel(size.width, size.height);
     });
 
     this.setupNetworkRoom();
@@ -565,7 +591,10 @@ export class ExploreScene extends Phaser.Scene {
         left: this.keys.left.isDown || this.keys.arrowLeft.isDown,
         right: this.keys.right.isDown || this.keys.arrowRight.isDown,
         sneak: this.keys.sneak.isDown,
-        sprint: this.keys.sprint.isDown
+        sprint: this.keys.sprint.isDown,
+        interact: this.keys.interact.isDown,
+        drop: this.keys.drop.isDown,
+        buy: this.keys.buy.isDown
       });
       // The client never simulates its own position; it renders the host's
       // authoritative snapshots below.
@@ -674,6 +703,7 @@ export class ExploreScene extends Phaser.Scene {
 
     for (const [playerId, remote] of this.remotePlayers) {
       if (rosterIds.has(playerId)) continue;
+      if (remote.carriedItemId) this.dropForRemotePlayer(remote);
       remote.sprite.destroy();
       this.remotePlayers.delete(playerId);
       this.remotePlayerInputs.delete(playerId);
@@ -709,6 +739,7 @@ export class ExploreScene extends Phaser.Scene {
       stamina: 100,
       sprintLocked: false,
       lastMode: "Walking",
+      health: 100,
       targetX: x,
       targetY: y,
       nextNoiseAt: 0
@@ -724,6 +755,7 @@ export class ExploreScene extends Phaser.Scene {
     for (const remote of this.remotePlayers.values()) {
       const input = this.remotePlayerInputs.get(remote.id);
       const keys = input && time - input.updatedAt <= 350 ? input.keys : {};
+      const pressedActions = getPressedNetworkActions(keys, remote.keys);
       remote.keys = keys;
 
       let dx = 0;
@@ -775,6 +807,105 @@ export class ExploreScene extends Phaser.Scene {
         });
         remote.nextNoiseAt = time + (sprinting ? 350 : 650);
       }
+
+      if (pressedActions.interact) this.interactForRemotePlayer(remote);
+      if (pressedActions.drop) this.dropForRemotePlayer(remote);
+      if (pressedActions.buy) this.buyGateKeyAt(sprite.x, sprite.y);
+      this.updateRemoteCarriedLootVisual(remote);
+    }
+  }
+
+  private findLootById(itemId: string | undefined): LootObject | null {
+    if (!itemId) return null;
+    return this.loot.find((item) => item.id === itemId) ?? null;
+  }
+
+  private nearestLootAt(x: number, y: number): LootObject | null {
+    let nearest: LootObject | null = null;
+    let nearestDistance = 56;
+    const walls = this.getVisionWallBounds();
+    for (const item of this.loot) {
+      if (item.state !== "world") continue;
+      const distance = Phaser.Math.Distance.Between(x, y, item.x, item.y);
+      if (distance >= nearestDistance || isPointBlockedByWalls(x, y, item.x, item.y, walls)) continue;
+      nearest = item;
+      nearestDistance = distance;
+    }
+    return nearest;
+  }
+
+  private updateRemoteCarriedLootVisual(remote: NetworkRemotePlayer): void {
+    const item = this.findLootById(remote.carriedItemId);
+    if (!item) return;
+    item.x = remote.sprite.x;
+    item.y = remote.sprite.y;
+    item.sprite
+      .setPosition(remote.sprite.x + 2, remote.sprite.y - 10)
+      .setScale(item.kind === "relic" ? 0.56 : 0.5)
+      .setDepth(62)
+      .setAlpha(1)
+      .setVisible(remote.sprite.visible);
+  }
+
+  private interactForRemotePlayer(remote: NetworkRemotePlayer): void {
+    const x = remote.sprite.x;
+    const y = remote.sprite.y;
+    const carried = this.findLootById(remote.carriedItemId);
+
+    if (this.isAtVanPosition(x, y) && carried) {
+      this.depositRemoteCarried(remote);
+      return;
+    }
+    if (carried) {
+      this.showMessage(remote.displayName + " is carrying an item. They need the van.", 1200);
+      return;
+    }
+
+    const item = this.nearestLootAt(x, y);
+    if (!item) return;
+
+    if (!claimLoot(item, remote.id)) return;
+    remote.carriedItemId = item.id;
+    this.emitNoiseAt(x, y, 2);
+    this.showMessage(remote.displayName + " picked up " + item.name + ".", 1200);
+  }
+
+  private dropForRemotePlayer(remote: NetworkRemotePlayer): void {
+    const item = this.findLootById(remote.carriedItemId);
+    if (!item) return;
+
+    const dropPoint = getDropPosition(remote.sprite.x, remote.sprite.y);
+    if (!dropLoot(item, remote.id, dropPoint.x, dropPoint.y)) return;
+    item.lightRevealed = true;
+    item.sprite
+      .setPosition(dropPoint.x, dropPoint.y + 22)
+      .setScale(item.kind === "relic" ? 0.42 : 0.34)
+      .setDepth(59)
+      .setAlpha(0.95)
+      .setVisible(true);
+    remote.carriedItemId = undefined;
+    this.emitNoiseAt(dropPoint.x, dropPoint.y, 1.2);
+    this.showMessage(remote.displayName + " dropped " + item.name + ".", 1200);
+  }
+
+  private depositRemoteCarried(remote: NetworkRemotePlayer): void {
+    const item = this.findLootById(remote.carriedItemId);
+    if (!item) {
+      remote.carriedItemId = undefined;
+      return;
+    }
+
+    if (!secureLoot(item, remote.id)) return;
+    remote.carriedItemId = undefined;
+    if (item.kind === "valuable") {
+      this.money += item.value;
+      this.sound.play("coins", { volume: 0.35 });
+      this.showMessage(remote.displayName + " sold " + item.name + " for $" + item.value + ".", 1800);
+    } else {
+      this.sound.play("doorOpen", { volume: 0.25 });
+      this.showMessage(remote.displayName + " secured " + item.name + ".", 1800);
+      const secured = this.loot.filter((loot) => loot.kind === "relic" && loot.state === "secured").length;
+      if (secured >= BALANCE.round.relicsToSecure) this.finishRun(true);
     }
   }
 
@@ -784,6 +915,30 @@ export class ExploreScene extends Phaser.Scene {
     if (!Number.isSafeInteger(sequence) || sequence <= this.networkSnapshotSequence) return;
     this.networkSnapshotSequence = sequence;
 
+    if (Number.isFinite(snapshot.teamMoney)) this.money = Math.max(0, Number(snapshot.teamMoney));
+    if (snapshot.gateUnlocked === true && !this.gateUnlocked) this.applyGateUnlocked();
+
+    if (Array.isArray(snapshot.loot)) {
+      const knownLoot = new Map(this.loot.map((item) => [item.id, item]));
+      for (const rawItem of snapshot.loot as Array<Record<string, unknown>>) {
+        if (typeof rawItem.id !== "string") continue;
+        const item = knownLoot.get(rawItem.id);
+        if (!item) continue;
+        if (Number.isFinite(rawItem.x)) item.x = Number(rawItem.x);
+        if (Number.isFinite(rawItem.y)) item.y = Number(rawItem.y);
+        if (rawItem.state === "world" || rawItem.state === "carried" || rawItem.state === "secured") {
+          item.state = rawItem.state;
+        }
+        item.carrierId = typeof rawItem.carrierId === "string" ? rawItem.carrierId : undefined;
+        if (typeof rawItem.lightRevealed === "boolean") item.lightRevealed = rawItem.lightRevealed;
+        if (item.state === "world") {
+          item.sprite.setPosition(item.x, item.y + 22);
+        } else if (item.state === "secured") {
+          item.sprite.setVisible(false);
+        }
+      }
+    }
+
     const players = Array.isArray(snapshot.players) ? snapshot.players as Array<Record<string, unknown>> : [];
     const visiblePlayerIds = new Set<string>();
     for (const player of players) {
@@ -791,9 +946,13 @@ export class ExploreScene extends Phaser.Scene {
       const playerId = player.id;
       const x = Number(player.x);
       const y = Number(player.y);
+      const carryingId = typeof player.carryingId === "string" ? player.carryingId : undefined;
       if (playerId === this.networkRoom.localPlayer.id) {
         this.localNetworkTarget = { x, y };
+        if (Number.isFinite(player.health)) this.health = Phaser.Math.Clamp(Number(player.health), 0, 100);
         if (Number.isFinite(player.stamina)) this.stamina = Number(player.stamina);
+        this.carried = this.findLootById(carryingId);
+        if (this.carried) this.carried.carrierId = playerId;
         continue;
       }
 
@@ -803,8 +962,10 @@ export class ExploreScene extends Phaser.Scene {
       remote.displayName = String(player.name ?? remote.displayName);
       remote.targetX = x;
       remote.targetY = y;
+      if (Number.isFinite(player.health)) remote.health = Number(player.health);
       if (Number.isFinite(player.stamina)) remote.stamina = Number(player.stamina);
       if (typeof player.status === "string") remote.lastMode = player.status;
+      remote.carriedItemId = carryingId;
     }
 
     for (const [playerId, remote] of this.remotePlayers) {
@@ -814,6 +975,9 @@ export class ExploreScene extends Phaser.Scene {
     }
     this.networkPlayerCount = players.length;
     if (Number.isFinite(snapshot.remainingMs)) this.remainingMs = Math.max(0, Number(snapshot.remainingMs));
+    if (snapshot.gameEnded === true && !this.ended) {
+      this.finishRun(snapshot.explorersWon === true);
+    }
   }
 
   private updateClientNetworkPlayers(delta: number): void {
@@ -855,9 +1019,10 @@ export class ExploreScene extends Phaser.Scene {
       name: this.networkRoom.localPlayer.displayName,
       x: this.player.x,
       y: this.player.y,
-      health: 100,
+      health: this.health,
       stamina: this.stamina,
-      status: this.lastMode
+      status: this.lastMode,
+      carryingId: this.carried?.id
     }];
 
     for (const remote of this.remotePlayers.values()) {
@@ -866,9 +1031,10 @@ export class ExploreScene extends Phaser.Scene {
         name: remote.displayName,
         x: remote.sprite.x,
         y: remote.sprite.y,
-        health: 100,
+        health: remote.health,
         stamina: remote.stamina,
-        status: remote.lastMode
+        status: remote.lastMode,
+        carryingId: remote.carriedItemId
       });
     }
 
@@ -890,8 +1056,15 @@ export class ExploreScene extends Phaser.Scene {
         x: item.x,
         y: item.y,
         kind: item.kind,
-        state: item.state
+        state: item.state,
+        carrierId: item.carrierId,
+        lightRevealed: item.lightRevealed
       })),
+      teamMoney: this.money,
+      gateUnlocked: this.gateUnlocked,
+      securedRelics: this.loot.filter((item) => item.kind === "relic" && item.state === "secured").length,
+      gameEnded: this.ended,
+      explorersWon: this.won,
       discoveredRooms: [...this.exploredRooms],
       visibleThreats: []
     });
@@ -1129,11 +1302,40 @@ export class ExploreScene extends Phaser.Scene {
       .setVisible(true);
   }
 
+  private updateNetworkCarriedLootVisual(item: LootObject): void {
+    const carrierId = item.carrierId;
+    if (!carrierId || !this.networkRoom) {
+      item.sprite.setVisible(false);
+      return;
+    }
+
+    let carrier: Phaser.GameObjects.Sprite | Phaser.Physics.Arcade.Sprite | null = null;
+    if (carrierId === this.networkRoom.localPlayer.id) {
+      carrier = this.player;
+    } else {
+      carrier = this.remotePlayers.get(carrierId)?.sprite ?? null;
+    }
+    if (!carrier) {
+      item.sprite.setVisible(false);
+      return;
+    }
+
+    item.x = carrier.x;
+    item.y = carrier.y;
+    item.sprite
+      .setPosition(carrier.x + 2, carrier.y - 10)
+      .setScale(item.kind === "relic" ? 0.56 : 0.5)
+      .setDepth(62)
+      .setAlpha(1)
+      .setVisible(carrier.visible);
+  }
+
   private updateLootVisibility(): void {
     const walls = this.getVisionWallBounds();
     for (const item of this.loot) {
       if (item.state === "carried") {
         if (item === this.carried) this.updateCarriedLootVisual();
+        else if (this.networkRoom && item.carrierId) this.updateNetworkCarriedLootVisual(item);
         else item.sprite.setVisible(false);
         continue;
       }
@@ -1216,7 +1418,7 @@ export class ExploreScene extends Phaser.Scene {
       return;
     }
 
-    item.state = "carried";
+    if (!claimLoot(item, this.networkRoom?.localPlayer.id)) return;
     this.carried = item;
     this.updateCarriedLootVisual();
     this.emitInteractionNoise(2);
@@ -1230,9 +1432,7 @@ export class ExploreScene extends Phaser.Scene {
     // Drop at the Explorer's actual world position regardless of facing,
     // nearby walls, or the direction the flashlight is pointing.
     const dropPoint = getDropPosition(this.player.x, this.player.y);
-    item.x = dropPoint.x;
-    item.y = dropPoint.y;
-    item.state = "world";
+    if (!dropLoot(item, this.networkRoom?.localPlayer.id, dropPoint.x, dropPoint.y)) return;
     item.lightRevealed = true;
     item.sprite
       // Render just below the Explorer's feet so the item is visible while
@@ -1250,7 +1450,7 @@ export class ExploreScene extends Phaser.Scene {
   private depositCarried(): void {
     if (!this.carried) return;
     const item = this.carried;
-    item.state = "secured";
+    if (!secureLoot(item, this.networkRoom?.localPlayer.id)) return;
     this.carried = null;
 
     if (item.kind === "valuable") {
@@ -1266,7 +1466,11 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private buyGateKey(): void {
-    if (!this.isAtVan()) {
+    this.buyGateKeyAt(this.player.x, this.player.y);
+  }
+
+  private buyGateKeyAt(x: number, y: number): void {
+    if (!this.isAtVanPosition(x, y)) {
       this.showMessage("The shop is at the van.", 1400);
       return;
     }
@@ -1281,18 +1485,26 @@ export class ExploreScene extends Phaser.Scene {
     }
 
     this.money -= price;
+    this.applyGateUnlocked();
+    this.sound.play("doorOpen", { volume: 0.55 });
+    this.showMessage("Gate key purchased. The sealed wing is open.", 2400);
+  }
+
+  private applyGateUnlocked(): void {
     this.gateUnlocked = true;
     this.gateParts.forEach((part) => {
       const body = part.body as Phaser.Physics.Arcade.StaticBody;
       body.enable = false;
       part.setVisible(false);
     });
-    this.sound.play("doorOpen", { volume: 0.55 });
-    this.showMessage("Gate key purchased. The sealed wing is open.", 2400);
+  }
+
+  private isAtVanPosition(x: number, y: number): boolean {
+    return Phaser.Math.Distance.Between(x, y, this.vanX, this.vanY) < 82;
   }
 
   private isAtVan(): boolean {
-    return Phaser.Math.Distance.Between(this.player.x, this.player.y, this.vanX, this.vanY) < 82;
+    return this.isAtVanPosition(this.player.x, this.player.y);
   }
 
   private distanceToNearestLockedGate(): number {
@@ -1306,10 +1518,14 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private emitInteractionNoise(intensity: number): void {
+    this.emitNoiseAt(this.player.x, this.player.y, intensity);
+  }
+
+  private emitNoiseAt(x: number, y: number, intensity: number): void {
     const now = this.time.now;
     this.noiseEvents.push({
-      x: this.player.x,
-      y: this.player.y,
+      x,
+      y,
       intensity,
       createdAt: now,
       expiresAt: now + 1800
@@ -1318,7 +1534,18 @@ export class ExploreScene extends Phaser.Scene {
 
   private updateInteractionPrompt(): void {
     if (this.networkMode === "client") {
-      this.prompt.setText("ONLINE  ·  WASD move  ·  SHIFT sneak  ·  C sprint  ·  F flashlight  ·  M map");
+      let onlineLine = "ONLINE  ·  WASD move  ·  SHIFT sneak  ·  C sprint  ·  F flashlight  ·  M map";
+      if (this.isAtVan()) {
+        onlineLine = this.carried
+          ? "E  Return " + this.carried.name + " to the van   ·   G  Drop"
+          : "B  Buy the sealed-wing key ($" + BALANCE.round.gateKeyPrice + ")   ·   E  Pick up / van";
+      } else if (this.carried) {
+        onlineLine = "G  Drop " + this.carried.name + "   ·   Return to the van";
+      } else {
+        const nearby = this.nearestLoot();
+        if (nearby) onlineLine = "E  Pick up " + nearby.name + "   ·   G  Drop";
+      }
+      this.prompt.setText(onlineLine);
       return;
     }
     let line = "WASD move  ·  SHIFT sneak  ·  C sprint  ·  G drop  ·  F flashlight  ·  M map";
@@ -1380,23 +1607,78 @@ export class ExploreScene extends Phaser.Scene {
     this.mapGraphic.fillCircle(vanMapX, startY + boardHeight + 19, 3);
   }
 
+  private layoutMapLabel(width: number, height: number): void {
+    if (width < 430) {
+      this.mapLabel.setPosition(width - 14, height - 82).setOrigin(1, 0);
+    } else {
+      this.mapLabel.setPosition(width - 150, 18).setOrigin(0, 0);
+    }
+  }
+
+  private layoutHud(width: number, height: number): void {
+    const compact = width < 600;
+    const panelWidth = Math.min(width - 20, compact ? 220 : 284);
+    const panelHeight = 142;
+    const x = 10;
+    const y = 10;
+
+    this.hudPanel.clear();
+    this.hudPanel.fillStyle(0x101116, 0.9);
+    this.hudPanel.fillRoundedRect(x, y, panelWidth, panelHeight, 8);
+    this.hudPanel.lineStyle(1, 0x9b8668, 0.65);
+    this.hudPanel.strokeRoundedRect(x, y, panelWidth, panelHeight, 8);
+
+    this.hud.setPosition(x + 12, y + 9);
+    this.hud.setFontSize(compact ? 11 : 13);
+    this.hud.setWordWrapWidth(panelWidth - 24);
+    this.hudHealthText.setPosition(x + 12, y + 83);
+    this.hudStaminaText.setPosition(x + 12, y + 111);
+    this.drawHudBars(panelWidth, x, y);
+  }
+
+  private drawHudBars(panelWidth: number, x: number, y: number): void {
+    const barX = x + (panelWidth < 250 ? 80 : 90);
+    const barWidth = Math.max(0, panelWidth - (barX - x) - 14);
+    const barHeight = 8;
+    this.hudBars.clear();
+
+    this.hudBars.fillStyle(0x3a292b, 1);
+    this.hudBars.fillRoundedRect(barX, y + 85, barWidth, barHeight, 4);
+    this.hudBars.fillStyle(0xb65e59, 1);
+    this.hudBars.fillRoundedRect(
+      barX, y + 85,
+      Math.max(0, barWidth * Phaser.Math.Clamp(this.health / 100, 0, 1)),
+      barHeight, 4
+    );
+
+    this.hudBars.fillStyle(0x38342b, 1);
+    this.hudBars.fillRoundedRect(barX, y + 113, barWidth, barHeight, 4);
+    this.hudBars.fillStyle(0xd0a75c, 1);
+    this.hudBars.fillRoundedRect(
+      barX, y + 113,
+      Math.max(0, barWidth * Phaser.Math.Clamp(this.stamina / 100, 0, 1)),
+      barHeight, 4
+    );
+  }
+
   private updateHud(): void {
     const seconds = Math.ceil(this.remainingMs / 1000);
     const minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
     const remainder = (seconds % 60).toString().padStart(2, "0");
     const relics = this.loot.filter((item) => item.kind === "relic" && item.state === "secured").length;
     const carriedName = this.carried ? this.carried.name : "Nothing";
-    const staminaBlocks = Math.round(this.stamina / 10);
-    const bar = "█".repeat(staminaBlocks) + "░".repeat(10 - staminaBlocks);
     this.hud.setText(
       "THE MANSION  ·  " + minutes + ":" + remainder +
       "\nMONEY  $" + this.money + "     RELICS  " + relics + "/" + BALANCE.round.relicsToSecure +
       "\nCARRYING  " + carriedName +
-      "\nSTAMINA  " + bar + "   " + this.lastMode.toUpperCase() +
       (this.networkRoom
         ? "\nONLINE  " + this.networkRoom.roomCode + "   " + this.networkPlayerCount + "/4 EXPLORERS"
         : "")
     );
+    this.hudHealthText.setText("HP  " + Math.round(this.health) + "/100");
+    this.hudStaminaText.setText("STAMINA  " + Math.round(this.stamina) + "%  ·  " + this.lastMode.toUpperCase());
+    const panelWidth = Math.min(this.scale.width - 20, this.scale.width < 600 ? 220 : 284);
+    this.drawHudBars(panelWidth, 10, 10);
   }
 
   private showMessage(text: string, durationMs: number): void {
@@ -1410,7 +1692,9 @@ export class ExploreScene extends Phaser.Scene {
   private finishRun(won: boolean): void {
     if (this.ended) return;
     this.ended = true;
+    this.won = won;
     this.player.setVelocity(0, 0);
+    if (this.networkMode === "host") this.broadcastNetworkSnapshot(this.time.now);
     const title = won ? "THE RELICS ARE SAFE" : "TIME HAS RUN OUT";
     const subtitle = won
       ? "You escaped with both relics and $" + this.money + "."

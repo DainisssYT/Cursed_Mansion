@@ -6,7 +6,7 @@ A top-down 2D asymmetrical multiplayer horror game in development.
 
 The solo Explorer training run covers a 12-room, 4×3 mansion floor. Explore nine front-wing rooms, sell valuables at the van, unlock the three-room sealed wing, and recover both relics before time expires. Wall-clipped flashlight vision, fog, room discovery, stamina, item carrying/drop, and restart are implemented.
 
-The first networking slice is now playable: create a four-letter room code, join it from another browser, and explore together as up to three Explorers. The host simulates Explorer movement and sends snapshots at 15 Hz. This is still an early multiplayer milestone: item interactions, selling, shopping, damage/downing/reviving, the playable Entity role, and Dread/Influence progression are not synchronized yet.
+The first networking slice supports four-letter room codes and up to three Explorers. The host simulates movement, validates pickups and drops, owns the shared loot state and wallet, handles van sales and gate-key purchases, and synchronizes round results. Explorer clients receive shared item ownership, money, gate state, and relic progress. Health is displayed in the HUD, but damage/downing/reviving and the playable Entity role are still future milestones.
 
 ## Run locally
 
@@ -25,7 +25,7 @@ Run regression tests with npm test. Create a production build with npm run build
 3. In a second browser or on another device, choose **Join Online Room**, type the code, and press Enter.
 4. Both players enter the mansion as Explorers. The host is authoritative for movement and wall collisions.
 
-This first online slice is intended to test movement synchronization. Interactions and the economy are currently available only to the host. Peer-to-peer connections use PeerJS Cloud for signaling and may be blocked by some school, mobile, or corporate networks.
+Online interactions are host-authoritative: press E to pick up or deposit, G to drop, and B to buy the gate key at the van. Every Explorer sees the shared loot and team wallet. Peer-to-peer connections use PeerJS Cloud for signaling and may be blocked by some school, mobile, or corporate networks.
 
 ## Controls
 
