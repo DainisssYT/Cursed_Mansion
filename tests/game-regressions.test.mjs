@@ -649,7 +649,7 @@ test("Explorer snapshots share item ownership and economy without exposing them 
   assert.equal("teamMoney" in entity, false);
   assert.equal("gateUnlocked" in entity, false);
   assert.equal("securedRelics" in entity, false);
-  assert.equal("gameEnded" in entity, false);
+  assert.equal(entity.gameEnded, false);
 });
 
 test("host processes guest pickup, drop, deposit, and purchases from simulated positions", async () => {
