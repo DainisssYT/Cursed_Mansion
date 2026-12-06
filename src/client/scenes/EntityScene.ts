@@ -328,7 +328,8 @@ export class EntityScene extends Phaser.Scene {
     this.mapPanel.fillStyle(0xa48660, 1);
     this.mapPanel.fillRoundedRect(vanX - 12, vanY - 7, 24, 14, 3);
 
-    const panelWidth = Math.min(520, width - 44);
+    // Keep the bottom-left resource panel clear of the stacked ability buttons.
+    const panelWidth = Math.min(width < 960 ? 220 : 520, width - 44);
     const panelX = 22;
     const panelY = height - 90;
     this.resourcePanel.clear();
@@ -419,6 +420,8 @@ export class EntityScene extends Phaser.Scene {
       this.hauntText.setText(
         "FURNITURE NEEDS  ·  " + BALANCE.entity.hauntedFurnitureInfluenceCost + " INFLUENCE"
       );
+    } else if (!this.noiseDots.some((dot) => dot.expiresAt > this.time.now)) {
+      this.hauntText.setText("F  ·  NEED A RECENT NOISE");
     } else {
       this.hauntText.setText(
         "F  ·  HAUNT FURNITURE  ·  " + BALANCE.entity.hauntedFurnitureInfluenceCost + " INFLUENCE"
@@ -428,7 +431,7 @@ export class EntityScene extends Phaser.Scene {
     this.drawResourceBar(
       22 + 150,
       this.scale.height - 90 + 16,
-      Math.max(40, Math.min(520, this.scale.width - 44) - 330)
+      Math.max(40, Math.min(this.scale.width < 960 ? 220 : 520, this.scale.width - 44) - 330)
     );
   }
 
@@ -478,6 +481,10 @@ export class EntityScene extends Phaser.Scene {
       this.statusText.setText(
         "Haunted furniture requires " + BALANCE.entity.hauntedFurnitureInfluenceCost + " Influence."
       );
+      return;
+    }
+    if (!this.noiseDots.some((dot) => dot.expiresAt > this.time.now)) {
+      this.statusText.setText("The Entity needs a recent noise trace to aim the furniture charge.");
       return;
     }
     this.networkRoom.sendInput({ hauntFurniture: true });
