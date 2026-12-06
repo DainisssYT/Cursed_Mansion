@@ -10,7 +10,7 @@ const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const INPUT_KEYS = Object.freeze([
   "up", "down", "left", "right", "sneak", "sprint", "interact", "drop",
   "flashlight", "map", "buy", "entityPulse",
-  "revive", "bandage", "medkit", "buyBandage", "buyMedkit", "summonWisp", "hauntFurniture"
+  "revive", "bandage", "medkit", "buyBandage", "buyMedkit", "summonWisp", "hauntFurniture", "hauntFurniture"
 ]);
 
 export function normalizeRoomCode(value) {
@@ -153,10 +153,10 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
     snapshot.discoveredRooms = Array.isArray(state.discoveredRooms)
       ? state.discoveredRooms.filter((id) => typeof id === "string" || Number.isInteger(id))
       : [];
-    snapshot.visibleThreats = pickList(state.visibleThreats, ["id", "kind", "x", "y", "state", "expiresAt"]);
+    snapshot.visibleThreats = pickList(state.visibleThreats, ["id", "kind", "x", "y", "state", "expiresAt", "dx", "dy", "length", "width", "warningEndsAt", "chargeEndsAt"]);
   } else {
     snapshot.temporarySpots = pickList(state.temporarySpots, ["id", "x", "y", "expiresAt"]);
-    snapshot.entityResources = pick(state.entityResources, ["influence", "influenceCap", "dread", "wispCooldownMsRemaining"]);
+    snapshot.entityResources = pick(state.entityResources, ["influence", "influenceCap", "dread", "wispCooldownMsRemaining", "hauntedFurnitureCooldownMsRemaining"]);
     snapshot.gameEnded = state.gameEnded === true;
   }
 
