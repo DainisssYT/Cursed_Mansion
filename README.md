@@ -6,7 +6,7 @@ A top-down 2D asymmetrical multiplayer horror game in development.
 
 The solo Explorer training run covers a 12-room, 4×3 mansion floor. Explore nine front-wing rooms, sell valuables at the van, unlock the three-room sealed wing, and recover both relics before time expires. Wall-clipped flashlight vision, fog, room discovery, stamina, item carrying/drop, and restart are implemented.
 
-Online rooms support up to three Explorers and one Entity. Explorers share host-authoritative movement, pickups/drops, van sales, gate purchases, and round results. The Entity joins through its own menu option and sees an overhead room map with noise traces, temporary Echo Pulse marks, Influence, and Dread—but never live Explorer positions or inventory. Explorer HP/stamina bars stay screen-anchored; damage/downing/reviving and the Entity's full threat/upgrade toolkit are still future milestones.
+Online rooms support up to three Explorers and one Entity. Explorers share host-authoritative movement, pickups/drops, van sales, gate purchases, health, downing, revives, and round results. At 0 HP an Explorer is downed for 40 seconds and can crawl; a teammate can hold R with a medkit for 4 seconds to revive them at 40 HP with 3 seconds of protection. If they bleed out, they return to the van after a 20-second delay at 50 HP. Bandages heal 30 HP over 2.5 seconds; medkits heal 60 HP. The Entity sees an overhead room map with noise traces, Echo Pulse marks, Influence, Dread and its first creature, the Wisp—but never live Explorer positions or inventory.
 
 ## Run locally
 
@@ -25,7 +25,7 @@ Run regression tests with npm test. Create a production build with npm run build
 3. In another browser or device, choose **Join as Explorer** or **Join as Entity**, type the code, and press Enter.
 4. The room supports up to three Explorers and one Entity. The host is always an Explorer and remains authoritative for the match.
 
-Online Explorer interactions are host-authoritative: press E to pick up or deposit, G to drop, and B to buy the gate key at the van. Every Explorer sees the shared loot and team wallet. The Entity uses the overhead map and presses Space (or clicks Echo Pulse) to spend 30 Influence and briefly mark the loudest recent noise. Noise traces and short-lived Echo marks are not live player markers. Peer-to-peer connections use PeerJS Cloud for signaling and may be blocked by some school, mobile, or corporate networks.
+Online Explorer interactions are host-authoritative: press E to pick up or deposit, G to drop, B to buy the gate key, 1 to buy a $30 bandage, and 2 to buy a $90 medkit at the van. Hold H to channel a 30-HP bandage; press J to use a 60-HP medkit on yourself or a nearby injured teammate. Hold R near a downed teammate to revive with a medkit. The Entity uses Space / Echo Pulse (30 Influence) to mark the loudest recent noise, and Q / Summon Wisp (40 Influence, unlocked at 80 Dread) to send a noise-following Wisp into the mansion. Noise traces and Echo marks are not live player markers. Peer-to-peer connections use PeerJS Cloud for signaling and may be blocked by some school, mobile, or corporate networks.
 
 ## Controls
 
@@ -37,7 +37,13 @@ Online Explorer interactions are host-authoritative: press E to pick up or depos
 - E: pick up an item or return it to the van.
 - G: drop the item you are carrying.
 - B: buy the gate key at the van.
-- M: map (Explorer).\n- Space: Echo Pulse (Entity).
+- M: map (Explorer).
+- H: hold to bandage (30 HP over 2.5 seconds).
+- J: use medkit (60 HP).
+- R: hold near a downed teammate to revive (medkit required).
+- 1 / 2: buy bandage / medkit at the van.
+- Space: Echo Pulse (Entity).
+- Q: Summon Wisp (Entity; 80 Dread unlock, 40 Influence).
 - R: restart after the round ends.
 
 ## Assets
