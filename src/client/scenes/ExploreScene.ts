@@ -9,6 +9,7 @@ import {
 import { canSprint, updateStamina } from "../../game/stamina.js";
 import { restartSceneIfEnded } from "../../game/runLifecycle.js";
 import { getDropPosition } from "../../game/lootDrop.js";
+import { getPressedNetworkActions } from "../../game/networkActions.js";
 import type { PeerRoom } from "../../net/peerRoom.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
 
@@ -729,9 +730,7 @@ export class ExploreScene extends Phaser.Scene {
     for (const remote of this.remotePlayers.values()) {
       const input = this.remotePlayerInputs.get(remote.id);
       const keys = input && time - input.updatedAt <= 350 ? input.keys : {};
-      const pressedInteract = keys.interact === true && remote.keys.interact !== true;
-      const pressedDrop = keys.drop === true && remote.keys.drop !== true;
-      const pressedBuy = keys.buy === true && remote.keys.buy !== true;
+      const pressedActions = getPressedNetworkActions(keys, remote.keys);
       remote.keys = keys;
 
       let dx = 0;
@@ -784,9 +783,9 @@ export class ExploreScene extends Phaser.Scene {
         remote.nextNoiseAt = time + (sprinting ? 350 : 650);
       }
 
-      if (pressedInteract) this.interactForRemotePlayer(remote);
-      if (pressedDrop) this.dropForRemotePlayer(remote);
-      if (pressedBuy) this.buyGateKeyAt(sprite.x, sprite.y);
+      if (pressedActions.interact) this.interactForRemotePlayer(remote);
+      if (pressedActions.drop) this.dropForRemotePlayer(remote);
+      if (pressedActions.buy) this.buyGateKeyAt(sprite.x, sprite.y);
       this.updateRemoteCarriedLootVisual(remote);
     }
   }
@@ -803,7 +802,7 @@ export class ExploreScene extends Phaser.Scene {
     for (const item of this.loot) {
       if (item.state !== "world") continue;
       const distance = Phaser.Math.Distance.Between(x, y, item.x, item.y);
-      if (distance >= nearestDistance || this.isPointBlockedByWalls(x, y, item.x, item.y, walls)) continue;
+      if (distance >= nearestDistance || isPointBlockedByWalls(x, y, item.x, item.y, walls)) continue;
       nearest = item;
       nearestDistance = distance;
     }
