@@ -24,6 +24,7 @@ export interface InputKeys {
   medkit?: boolean;
   buyBandage?: boolean;
   buyMedkit?: boolean;
+  summonWisp?: boolean;
 }
 
 export interface NetworkInputMessage {
