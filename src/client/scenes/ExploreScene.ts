@@ -303,16 +303,13 @@ export class ExploreScene extends Phaser.Scene {
       letterSpacing: 2
     }).setScrollFactor(0).setDepth(506);
     this.refreshMap();
+    this.layoutMapLabel(this.scale.width, this.scale.height);
 
     this.scale.on("resize", (size: Phaser.Structs.Size) => {
       this.layoutHud(size.width, size.height);
       this.prompt.setPosition(size.width / 2, size.height - 36);
       this.message.setPosition(size.width / 2, size.height * 0.23);
-      if (size.width < 430) {
-        this.mapLabel.setPosition(size.width - 14, size.height - 82).setOrigin(1, 0);
-      } else {
-        this.mapLabel.setPosition(size.width - 150, 18).setOrigin(0, 0);
-      }
+      this.layoutMapLabel(size.width, size.height);
     });
 
     this.setupNetworkRoom();
@@ -1608,6 +1605,14 @@ export class ExploreScene extends Phaser.Scene {
     const vanMapX = startX + (this.vanX / this.worldWidth) * boardWidth;
     this.mapGraphic.fillStyle(0xc39a5d, 1);
     this.mapGraphic.fillCircle(vanMapX, startY + boardHeight + 19, 3);
+  }
+
+  private layoutMapLabel(width: number, height: number): void {
+    if (width < 430) {
+      this.mapLabel.setPosition(width - 14, height - 82).setOrigin(1, 0);
+    } else {
+      this.mapLabel.setPosition(width - 150, 18).setOrigin(0, 0);
+    }
   }
 
   private layoutHud(width: number, height: number): void {
