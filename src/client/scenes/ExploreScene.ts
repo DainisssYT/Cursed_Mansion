@@ -680,6 +680,7 @@ export class ExploreScene extends Phaser.Scene {
 
     for (const [playerId, remote] of this.remotePlayers) {
       if (rosterIds.has(playerId)) continue;
+      if (remote.carriedItemId) this.dropForRemotePlayer(remote);
       remote.sprite.destroy();
       this.remotePlayers.delete(playerId);
       this.remotePlayerInputs.delete(playerId);
@@ -910,6 +911,7 @@ export class ExploreScene extends Phaser.Scene {
           item.state = rawItem.state;
         }
         item.carrierId = typeof rawItem.carrierId === "string" ? rawItem.carrierId : undefined;
+        if (typeof rawItem.lightRevealed === "boolean") item.lightRevealed = rawItem.lightRevealed;
         if (item.state === "world") {
           item.sprite.setPosition(item.x, item.y + 22);
         } else if (item.state === "secured") {
@@ -1031,7 +1033,8 @@ export class ExploreScene extends Phaser.Scene {
         y: item.y,
         kind: item.kind,
         state: item.state,
-        carrierId: item.carrierId
+        carrierId: item.carrierId,
+        lightRevealed: item.lightRevealed
       })),
       teamMoney: this.money,
       gateUnlocked: this.gateUnlocked,
@@ -1510,7 +1513,18 @@ export class ExploreScene extends Phaser.Scene {
 
   private updateInteractionPrompt(): void {
     if (this.networkMode === "client") {
-      this.prompt.setText("ONLINE  ·  WASD move  ·  SHIFT sneak  ·  C sprint  ·  F flashlight  ·  M map");
+      let onlineLine = "ONLINE  ·  WASD move  ·  SHIFT sneak  ·  C sprint  ·  F flashlight  ·  M map";
+      if (this.isAtVan()) {
+        onlineLine = this.carried
+          ? "E  Return " + this.carried.name + " to the van   ·   G  Drop"
+          : "B  Buy the sealed-wing key ($" + BALANCE.round.gateKeyPrice + ")   ·   E  Pick up / van";
+      } else if (this.carried) {
+        onlineLine = "G  Drop " + this.carried.name + "   ·   Return to the van";
+      } else {
+        const nearby = this.nearestLoot();
+        if (nearby) onlineLine = "E  Pick up " + nearby.name + "   ·   G  Drop";
+      }
+      this.prompt.setText(onlineLine);
       return;
     }
     let line = "WASD move  ·  SHIFT sneak  ·  C sprint  ·  G drop  ·  F flashlight  ·  M map";
