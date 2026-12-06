@@ -18,6 +18,7 @@ export interface InputKeys {
   flashlight?: boolean;
   map?: boolean;
   buy?: boolean;
+  entityPulse?: boolean;
 }
 
 export interface NetworkInputMessage {
