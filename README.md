@@ -25,7 +25,8 @@ Run regression tests with npm test. Create a production build with npm run build
 - C: sprint (hold).
 - Mouse: aim flashlight.
 - F: flashlight on/off.
-- E: pick up or return an item.
+- E: pick up an item or return it to the van.
+- G: drop the item you are carrying.
 - B: buy the gate key at the van.
 - M: map.
 - R: restart after the round ends.
