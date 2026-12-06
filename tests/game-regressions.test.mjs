@@ -14,6 +14,8 @@ import { EventEmitter } from "node:events";
 import { PeerRoom } from "../src/net/peerRoom.js";
 import { canSprint, updateStamina } from "../src/game/stamina.js";
 import { restartSceneIfEnded } from "../src/game/runLifecycle.js";
+import { getPressedNetworkActions } from "../src/game/networkActions.js";
+import { claimLoot, dropLoot, secureLoot } from "../src/game/teamLoot.js";
 import { getDropPosition } from "../src/game/lootDrop.js";
 import {
   assignAvailableRole,
@@ -551,4 +553,131 @@ test("host turns remote walking and sprinting into distinct noise strengths", as
   assert.ok(method.includes("intensity: sprinting ? 3 : 1"));
   assert.ok(method.includes("this.noiseEvents.push({"));
   assert.ok(method.includes("remote.nextNoiseAt = time + (sprinting ? 350 : 650)"));
+});
+
+
+test("network action keys are transmitted and rising edges only trigger each action once", async () => {
+  const [scene, protocol] = await Promise.all([
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8")
+  ]);
+  assert.ok(scene.includes("interact: this.keys.interact.isDown"));
+  assert.ok(scene.includes("drop: this.keys.drop.isDown"));
+  assert.ok(scene.includes("buy: this.keys.buy.isDown"));
+  assert.ok(scene.includes("getPressedNetworkActions(keys, remote.keys)"));
+  assert.ok(protocol.includes('"interact", "drop"'));
+  assert.ok(protocol.includes('"buy"'));
+
+  const first = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {});
+  assert.deepEqual(first, { interact: true, drop: true, buy: false });
+  const held = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {
+    interact: true, drop: true, buy: false
+  });
+  assert.deepEqual(held, { interact: false, drop: false, buy: false });
+});
+
+test("shared loot cannot be claimed, dropped, or secured by a different Explorer", () => {
+  const item = { id: "vase", state: "world", x: 100, y: 120 };
+
+  assert.equal(claimLoot(item, "explorer-a"), true);
+  assert.equal(item.carrierId, "explorer-a");
+  assert.equal(claimLoot(item, "explorer-b"), false);
+
+  assert.equal(dropLoot(item, "explorer-b", 200, 220), false);
+  assert.equal(secureLoot(item, "explorer-b"), false);
+  assert.equal(item.state, "carried");
+  assert.equal(item.carrierId, "explorer-a");
+
+  assert.equal(dropLoot(item, "explorer-a", 240, 260), true);
+  assert.equal(item.state, "world");
+  assert.equal(item.carrierId, undefined);
+  assert.deepEqual({ x: item.x, y: item.y }, { x: 240, y: 260 });
+
+  assert.equal(claimLoot(item, "explorer-b"), true);
+  assert.equal(secureLoot(item, "explorer-b"), true);
+  assert.equal(item.state, "secured");
+  assert.equal(item.carrierId, undefined);
+});
+
+test("solo loot claim, drop and secure continue to work without a player id", () => {
+  const item = { id: "relic", state: "world", x: 10, y: 20 };
+  assert.equal(claimLoot(item), true);
+  assert.equal(dropLoot(item, undefined, 30, 40), true);
+  assert.equal(claimLoot(item), true);
+  assert.equal(secureLoot(item), true);
+  assert.equal(item.state, "secured");
+});
+
+test("Explorer snapshots share item ownership and economy without exposing them to the Entity", () => {
+  const state = {
+    sequence: 3,
+    serverTime: 500,
+    remainingMs: 180_000,
+    rooms: [],
+    players: [{
+      id: "explorer-a", name: "A", x: 100, y: 120,
+      health: 100, stamina: 90, carryingId: "vase"
+    }],
+    loot: [{
+      id: "vase", x: 100, y: 120, kind: "valuable",
+      state: "carried", carrierId: "explorer-a", lightRevealed: true
+    }],
+    teamMoney: 135,
+    gateUnlocked: true,
+    securedRelics: 1,
+    gameEnded: false,
+    explorersWon: false,
+    noiseDots: []
+  };
+
+  const explorer = createRoleFilteredSnapshot(state, ROLES.EXPLORER);
+  assert.equal(explorer.players[0].carryingId, "vase");
+  assert.equal(explorer.loot[0].carrierId, "explorer-a");
+  assert.equal(explorer.loot[0].lightRevealed, true);
+  assert.equal(explorer.teamMoney, 135);
+  assert.equal(explorer.gateUnlocked, true);
+  assert.equal(explorer.securedRelics, 1);
+  assert.equal(explorer.gameEnded, false);
+
+  const entity = createRoleFilteredSnapshot(state, ROLES.ENTITY);
+  assert.equal("players" in entity, false);
+  assert.equal("loot" in entity, false);
+  assert.equal("teamMoney" in entity, false);
+  assert.equal("gateUnlocked" in entity, false);
+  assert.equal("securedRelics" in entity, false);
+  assert.equal("gameEnded" in entity, false);
+});
+
+test("host processes guest pickup, drop, deposit, and purchases from simulated positions", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("if (pressedActions.interact) this.interactForRemotePlayer(remote)"));
+  assert.ok(source.includes("if (pressedActions.drop) this.dropForRemotePlayer(remote)"));
+  assert.ok(source.includes("if (pressedActions.buy) this.buyGateKeyAt(sprite.x, sprite.y)"));
+  assert.ok(source.includes("this.nearestLootAt(x, y)"));
+  assert.ok(source.includes("this.isAtVanPosition(x, y) && carried"));
+  assert.ok(source.includes("if (!claimLoot(item, remote.id)) return"));
+  assert.ok(source.includes("if (!dropLoot(item, remote.id, dropPoint.x, dropPoint.y)) return"));
+  assert.ok(source.includes("if (!secureLoot(item, remote.id)) return"));
+  assert.ok(source.includes("this.money += item.value"));
+});
+
+test("guest clients receive shared money, gate, carried item, and round result", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("this.money = Math.max(0, Number(snapshot.teamMoney))"));
+  assert.ok(source.includes("this.applyGateUnlocked()"));
+  assert.ok(source.includes("item.carrierId = typeof rawItem.carrierId === \"string\""));
+  assert.ok(source.includes("remote.carriedItemId = carryingId"));
+  assert.ok(source.includes("snapshot.gameEnded === true"));
+  assert.ok(source.includes("snapshot.explorersWon === true"));
+});
+
+test("Explorer HUD stays screen-anchored and shows HP and stamina bars", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("this.hudPanel = this.add.graphics().setScrollFactor(0)"));
+  assert.ok(source.includes("this.hudBars = this.add.graphics().setScrollFactor(0)"));
+  assert.ok(source.includes("this.hudHealthText.setText(\"HP  \""));
+  assert.ok(source.includes("this.hudStaminaText.setText(\"STAMINA  \""));
+  assert.ok(source.includes("private layoutHud(width: number, height: number): void"));
+  assert.ok(source.includes("this.layoutHud(size.width, size.height)"));
+  assert.ok(source.includes("this.drawHudBars(panelWidth, 10, 10)"));
 });
