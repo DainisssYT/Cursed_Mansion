@@ -65,6 +65,12 @@ export function buildVisibilityPolygon(
     ];
 
     for (const [cornerX, cornerY] of corners) {
+      // A corner outside the light's reach cannot affect its visibility
+      // boundary. Skipping it avoids redundant rays along the range limit.
+      const offsetX = cornerX - originX;
+      const offsetY = cornerY - originY;
+      if (offsetX * offsetX + offsetY * offsetY > maxDistance * maxDistance) continue;
+
       const worldAngle = Math.atan2(cornerY - originY, cornerX - originX);
       let relativeAngle = (worldAngle - startAngle) % fullCircle;
       if (relativeAngle < 0) relativeAngle += fullCircle;
@@ -109,8 +115,12 @@ export function buildVisibilityPolygon(
     };
   });
 
-  // The emitter is the cone apex; angularly ordered ray hits form its edge.
-  return [{ x: originX, y: originY }, ...boundaryPoints];
+  // Partial sweeps are cones and must close through the light source.
+  // Full-circle ambient vision is already a closed perimeter.
+  if (sweep < fullCircle - 0.000001) {
+    return [{ x: originX, y: originY }, ...boundaryPoints];
+  }
+  return boundaryPoints;
 }
 
 export function isPointBlockedByWalls(originX, originY, targetX, targetY, walls) {

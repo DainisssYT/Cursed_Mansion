@@ -546,7 +546,7 @@ export class ExploreScene extends Phaser.Scene {
       range,
       this.flashlightAngle - halfAngle,
       halfAngle * 2,
-      64,
+      144,
       walls
     );
     this.fillWorldPolygon(this.flashlightGraphic, this.flashlightVisibilityPolygon, 0xffdca2, 0.095);
