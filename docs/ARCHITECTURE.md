@@ -22,13 +22,13 @@ The current code uses src/client/scenes for the menu and Explorer prototype, wit
 
 ## Networking foundation
 
-The first networking layer lives in `src/net/protocol.js` and is deliberately independent of Phaser and PeerJS. It defines four-letter room codes, stable PeerJS room IDs, versioned join/input messages, server-side role assignment, and allowlisted snapshots.
+The networking layer is split into two parts: `src/net/protocol.js` contains engine-independent room-code, message-validation, seat-assignment, and role-filtering rules; `src/net/peerRoom.js` adapts those rules to PeerJS data connections without depending on Phaser. PeerJS 1.5.5 uses its public PeerServer Cloud for signaling by default; it brokers WebRTC connections, while the host browser remains the game authority.
 
 Clients send input requests only (movement/action keys and a sequence number). The host must associate each connection with a host-assigned player ID, validate every message, simulate movement and actions, and never trust client-supplied position, health, inventory, money, or progression values.
 
 `createRoleFilteredSnapshot` constructs snapshots separately for each viewer role. Explorer snapshots can contain teammate positions and Explorer information. Entity snapshots contain the mansion outline, noise dots, temporary spotted positions, and Entity resources; they intentionally have no `players`, `loot`, or discovered-room fields. Keep this allowlist approach when adding fields.
 
-This is protocol groundwork, not a finished online lobby. The next networking slice is to connect PeerJS, add the create/join lobby flow, and drive the Explorer simulation from host-validated inputs at the planned 15–20 Hz snapshot rate. Test the live connection with two browser tabs or devices before calling the networking milestone complete.
+The room manager can create a room, join by code, assign the available role, receive sequenced input requests, and send role-filtered snapshots. This is connection groundwork, not a finished playable online lobby: the next networking slice is the create/join lobby UI and wiring host-validated inputs into the Explorer simulation at the planned 15–20 Hz snapshot rate. Test the live connection with two browser tabs or devices before calling the networking milestone complete.
 
 ## Authority and privacy model for online play
 
