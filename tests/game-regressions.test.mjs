@@ -797,3 +797,79 @@ test("Entity resource regeneration and Echo Pulse costs come from balance data",
   assert.ok(scene.includes("this.entityInfluence + BALANCE.entity.influenceRegenPerSecond * delta / 1000"));
   assert.ok(scene.includes("this.entityInfluence -= BALANCE.entity.echoPulseCost"));
 });
+
+
+test("a multiplayer room supports three Explorers and one separate Entity seat", async () => {
+  FakePeer.peers.clear();
+  const host = await PeerRoom.createHost({
+    role: ROLES.EXPLORER,
+    displayName: "Host Explorer",
+    peerFactory: (id) => new FakePeer(id),
+    codeFactory: () => "MANS"
+  });
+  const explorerTwo = await PeerRoom.join({
+    roomCode: host.roomCode,
+    role: ROLES.EXPLORER,
+    displayName: "Explorer Two",
+    peerFactory: (id) => new FakePeer(id)
+  });
+  const explorerThree = await PeerRoom.join({
+    roomCode: host.roomCode,
+    role: ROLES.EXPLORER,
+    displayName: "Explorer Three",
+    peerFactory: (id) => new FakePeer(id)
+  });
+  const entity = await PeerRoom.join({
+    roomCode: host.roomCode,
+    role: ROLES.ENTITY,
+    displayName: "The Entity",
+    peerFactory: (id) => new FakePeer(id)
+  });
+
+  assert.equal(host.getPlayers().length, 4);
+  assert.equal(host.getPlayers().filter((player) => player.role === ROLES.EXPLORER).length, 3);
+  assert.equal(host.getPlayers().filter((player) => player.role === ROLES.ENTITY).length, 1);
+  assert.equal(entity.localPlayer.role, ROLES.ENTITY);
+
+  await assert.rejects(
+    PeerRoom.join({
+      roomCode: host.roomCode,
+      role: ROLES.EXPLORER,
+      displayName: "Explorer Four",
+      peerFactory: (id) => new FakePeer(id)
+    }),
+    /already has three Explorers/
+  );
+
+  entity.close();
+  explorerThree.close();
+  explorerTwo.close();
+  host.close();
+});
+
+test("Entity ability input reaches the host with Entity role and is not movement", async () => {
+  FakePeer.peers.clear();
+  const inputs = [];
+  const host = await PeerRoom.createHost({
+    role: ROLES.EXPLORER,
+    displayName: "Host Explorer",
+    peerFactory: (id) => new FakePeer(id),
+    codeFactory: () => "PULSE",
+    callbacks: { onInput: (input) => inputs.push(input) }
+  });
+  const entity = await PeerRoom.join({
+    roomCode: host.roomCode,
+    role: ROLES.ENTITY,
+    displayName: "The Entity",
+    peerFactory: (id) => new FakePeer(id)
+  });
+
+  entity.sendInput({ entityPulse: true, up: true, right: true });
+  assert.equal(inputs.length, 1);
+  assert.equal(inputs[0].role, ROLES.ENTITY);
+  assert.equal(inputs[0].keys.entityPulse, true);
+  assert.equal(inputs[0].keys.up, true);
+
+  entity.close();
+  host.close();
+});
