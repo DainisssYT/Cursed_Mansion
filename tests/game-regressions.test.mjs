@@ -329,7 +329,7 @@ test("network join and input messages are versioned and contain requests, not au
   assert.deepEqual(input.keys, {
     up: true, down: false, left: false, right: false,
     sneak: false, sprint: true, interact: false, drop: true,
-    flashlight: false, map: false, buy: false
+    flashlight: false, map: false, buy: false, entityPulse: false
   });
   assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
   assert.equal(isValidInputMessage({
@@ -522,11 +522,14 @@ test("the menu registers online create/join actions and the lobby is a Phaser sc
   ]);
 
   assert.ok(menu.includes('"CREATE ONLINE ROOM"'));
-  assert.ok(menu.includes('"JOIN ONLINE ROOM"'));
+  assert.ok(menu.includes('"JOIN AS EXPLORER"'));
+  assert.ok(menu.includes('"JOIN AS ENTITY"'));
   assert.ok(menu.includes('this.startNetworkLobby("host")'));
   assert.ok(menu.includes('this.startNetworkLobby("join")'));
+  assert.ok(menu.includes('this.startNetworkLobby("join-entity")'));
   assert.ok(main.includes("import { NetworkLobbyScene }"));
-  assert.ok(main.includes("scene: [MenuScene, NetworkLobbyScene, ExploreScene]"));
+  assert.ok(main.includes("import { EntityScene }"));
+  assert.ok(main.includes("scene: [MenuScene, NetworkLobbyScene, ExploreScene, EntityScene]"));
   assert.ok(lobby.includes('super("NetworkLobbyScene")'));
   assert.ok(lobby.includes("PeerRoom.createHost"));
   assert.ok(lobby.includes("PeerRoom.join"));
@@ -570,11 +573,11 @@ test("network action keys are transmitted and rising edges only trigger each act
   assert.ok(protocol.includes('"buy"'));
 
   const first = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {});
-  assert.deepEqual(first, { interact: true, drop: true, buy: false });
+  assert.deepEqual(first, { interact: true, drop: true, buy: false, entityPulse: false });
   const held = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {
     interact: true, drop: true, buy: false
   });
-  assert.deepEqual(held, { interact: false, drop: false, buy: false });
+  assert.deepEqual(held, { interact: false, drop: false, buy: false, entityPulse: false });
 });
 
 test("shared loot cannot be claimed, dropped, or secured by a different Explorer", () => {
