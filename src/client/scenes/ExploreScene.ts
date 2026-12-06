@@ -9,6 +9,7 @@ import {
 import { canSprint, updateStamina } from "../../game/stamina.js";
 import { restartSceneIfEnded } from "../../game/runLifecycle.js";
 import { getDropPosition } from "../../game/lootDrop.js";
+import type { PeerRoom } from "../../net/peerRoom.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
 
 const FOG_TEXTURE_KEY = "explorer-vision-fog";
@@ -37,6 +38,24 @@ interface NoiseEvent {
   intensity: number;
   createdAt: number;
   expiresAt: number;
+}
+
+interface NetworkRemotePlayer {
+  id: string;
+  displayName: string;
+  sprite: Phaser.GameObjects.Sprite;
+  keys: Record<string, boolean>;
+  updatedAt: number;
+  stamina: number;
+  sprintLocked: boolean;
+  lastMode: string;
+  targetX: number;
+  targetY: number;
+}
+
+interface ExploreSceneData {
+  networkRoom?: PeerRoom;
+  networkMode?: "host" | "client";
 }
 
 export class ExploreScene extends Phaser.Scene {
@@ -73,6 +92,14 @@ export class ExploreScene extends Phaser.Scene {
   private messageUntil = 0;
   private ended = false;
   private lastMode = "Walking";
+  private networkRoom: PeerRoom | null = null;
+  private networkMode: "host" | "client" | null = null;
+  private remotePlayers = new Map<string, NetworkRemotePlayer>();
+  private remotePlayerInputs = new Map<string, { keys: Record<string, boolean>; updatedAt: number }>();
+  private localNetworkTarget: { x: number; y: number } | null = null;
+  private networkSnapshotSequence = 0;
+  private nextNetworkSnapshotAt = 0;
+  private networkPlayerCount = 1;
 
   private readonly worldWidth = BALANCE.world.columns * BALANCE.world.roomWidth;
   private readonly worldHeight = BALANCE.world.rows * BALANCE.world.roomHeight + BALANCE.world.outsideHeight;
@@ -144,18 +171,27 @@ export class ExploreScene extends Phaser.Scene {
     this.ended = false;
     this.restarting = false;
     this.lastMode = "Walking";
+    this.remotePlayers.clear();
+    this.remotePlayerInputs.clear();
+    this.localNetworkTarget = null;
+    this.networkSnapshotSequence = 0;
+    this.nextNetworkSnapshotAt = 0;
+    this.networkPlayerCount = 1;
   }
 
-  create(): void {
+  create(data: ExploreSceneData = {}): void {
     // Phaser reuses this Scene instance on restart, so reset all run-owned
     // state before rebuilding the world and HUD.
     this.resetRunState();
+    this.networkRoom = data.networkRoom ?? null;
+    this.networkMode = data.networkMode ?? null;
     this.physics.world.setBounds(0, 0, this.worldWidth, this.worldHeight);
     this.walls = this.physics.add.staticGroup();
     this.drawEnvironment();
     this.createLoot();
 
-    this.player = this.physics.add.sprite(this.vanX, this.vanY + 8, "characters", 0);
+    const spawnOffset = this.networkMode === "client" ? 42 : 0;
+    this.player = this.physics.add.sprite(this.vanX + spawnOffset, this.vanY + 8, "characters", 0);
     this.player.setScale(2.4);
     this.player.setDepth(60);
     this.player.setCollideWorldBounds(true);
@@ -249,8 +285,14 @@ export class ExploreScene extends Phaser.Scene {
       this.mapLabel.setPosition(size.width - 190, 18);
     });
 
+    this.setupNetworkRoom();
     this.revealCurrentRoom();
-    this.showMessage("Find valuables, sell them at the van, then unlock the sealed wing.", 4200);
+    this.showMessage(
+      this.networkRoom
+        ? "Online Explorer run started. Stay together and watch the darkness."
+        : "Find valuables, sell them at the van, then unlock the sealed wing.",
+      4200
+    );
     this.updateHud();
   }
 
@@ -258,7 +300,18 @@ export class ExploreScene extends Phaser.Scene {
     if (this.ended) return;
 
     this.updateMovement(time, delta);
+    if (this.networkMode === "host") {
+      this.updateHostRemotePlayers(time, delta);
+      if (time >= this.nextNetworkSnapshotAt) {
+        this.nextNetworkSnapshotAt = time + 1000 / 15;
+        this.broadcastNetworkSnapshot(time);
+      }
+    } else if (this.networkMode === "client") {
+      this.updateClientNetworkPlayers(delta);
+    }
+
     this.updateFlashlight();
+    this.updateNetworkPlayerVisibility();
     this.redrawFog(time);
     this.updateLootVisibility();
     this.revealCurrentRoom();
@@ -268,8 +321,10 @@ export class ExploreScene extends Phaser.Scene {
 
     if (this.mapOpen) this.refreshMap();
 
-    this.remainingMs = Math.max(0, this.remainingMs - delta);
-    if (this.remainingMs <= 0) this.finishRun(false);
+    if (this.networkMode !== "client") {
+      this.remainingMs = Math.max(0, this.remainingMs - delta);
+      if (this.remainingMs <= 0) this.finishRun(false);
+    }
   }
 
   private drawEnvironment(): void {
@@ -500,31 +555,48 @@ export class ExploreScene extends Phaser.Scene {
     const sneaking = this.keys.sneak.isDown;
     const sprintRequested = !sneaking && this.keys.sprint.isDown && moving;
     const sprinting = canSprint(sprintRequested, this.stamina, this.sprintLocked);
-    const speed = sneaking
-      ? BALANCE.explorer.sneakSpeed
-      : sprinting
-        ? BALANCE.explorer.sprintSpeed
-        : BALANCE.explorer.walkSpeed;
+    const networkClient = this.networkMode === "client" && this.networkRoom !== null;
 
-    if (moving) {
-      const direction = new Phaser.Math.Vector2(dx, dy).normalize();
-      this.player.setVelocity(direction.x * speed, direction.y * speed);
-      this.lastMode = sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking";
-    } else {
+    if (networkClient) {
+      this.networkRoom!.sendInput({
+        up: this.keys.up.isDown || this.keys.arrowUp.isDown,
+        down: this.keys.down.isDown || this.keys.arrowDown.isDown,
+        left: this.keys.left.isDown || this.keys.arrowLeft.isDown,
+        right: this.keys.right.isDown || this.keys.arrowRight.isDown,
+        sneak: this.keys.sneak.isDown,
+        sprint: this.keys.sprint.isDown
+      });
+      // The client never simulates its own position; it renders the host's
+      // authoritative snapshots below.
       this.player.setVelocity(0, 0);
-      this.lastMode = "Resting";
-    }
+      this.lastMode = moving ? (sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking") : "Resting";
+    } else {
+      const speed = sneaking
+        ? BALANCE.explorer.sneakSpeed
+        : sprinting
+          ? BALANCE.explorer.sprintSpeed
+          : BALANCE.explorer.walkSpeed;
 
-    const staminaState = updateStamina(
-      this.stamina,
-      this.sprintLocked,
-      sprinting,
-      delta,
-      BALANCE.explorer.staminaSeconds,
-      BALANCE.explorer.staminaRecoverySeconds
-    );
-    this.stamina = staminaState.stamina;
-    this.sprintLocked = staminaState.sprintLocked;
+      if (moving) {
+        const direction = new Phaser.Math.Vector2(dx, dy).normalize();
+        this.player.setVelocity(direction.x * speed, direction.y * speed);
+        this.lastMode = sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking";
+      } else {
+        this.player.setVelocity(0, 0);
+        this.lastMode = "Resting";
+      }
+
+      const staminaState = updateStamina(
+        this.stamina,
+        this.sprintLocked,
+        sprinting,
+        delta,
+        BALANCE.explorer.staminaSeconds,
+        BALANCE.explorer.staminaRecoverySeconds
+      );
+      this.stamina = staminaState.stamina;
+      this.sprintLocked = staminaState.sprintLocked;
+    }
 
     if (moving) {
       const interval = sneaking ? BALANCE.audio.sneakStepMs : sprinting ? BALANCE.audio.sprintStepMs : BALANCE.audio.walkStepMs;
@@ -556,9 +628,258 @@ export class ExploreScene extends Phaser.Scene {
       this.mapOpen = !this.mapOpen;
       this.refreshMap();
     }
-    if (Phaser.Input.Keyboard.JustDown(this.keys.interact)) this.interact();
-    if (Phaser.Input.Keyboard.JustDown(this.keys.drop)) this.dropCarried();
-    if (Phaser.Input.Keyboard.JustDown(this.keys.buy)) this.buyGateKey();
+    if (!networkClient && Phaser.Input.Keyboard.JustDown(this.keys.interact)) this.interact();
+    if (!networkClient && Phaser.Input.Keyboard.JustDown(this.keys.drop)) this.dropCarried();
+    if (!networkClient && Phaser.Input.Keyboard.JustDown(this.keys.buy)) this.buyGateKey();
+  }
+
+  private setupNetworkRoom(): void {
+    if (!this.networkRoom || !this.networkMode) return;
+
+    this.networkRoom.setCallbacks({
+      onInput: (input) => {
+        if (this.networkMode !== "host") return;
+        this.remotePlayerInputs.set(input.playerId, {
+          keys: input.keys,
+          updatedAt: this.time.now
+        });
+      },
+      onSnapshot: (snapshot) => {
+        if (this.networkMode === "client") this.receiveNetworkSnapshot(snapshot);
+      }
+    });
+
+    if (this.networkMode === "host") this.syncHostNetworkPlayers();
+  }
+
+  private syncHostNetworkPlayers(): void {
+    if (!this.networkRoom || this.networkMode !== "host") return;
+    const roster = this.networkRoom.getPlayers();
+    const rosterIds = new Set(roster.map((player) => player.id));
+
+    roster.forEach((player) => {
+      if (player.id === this.networkRoom!.localPlayer.id) return;
+      if (!this.remotePlayers.has(player.id)) {
+        const index = this.remotePlayers.size;
+        this.createNetworkRemotePlayer(
+          player.id,
+          player.displayName,
+          this.vanX + 42 + index * 26,
+          this.vanY + 8,
+          true
+        );
+      }
+    });
+
+    for (const [playerId, remote] of this.remotePlayers) {
+      if (rosterIds.has(playerId)) continue;
+      remote.sprite.destroy();
+      this.remotePlayers.delete(playerId);
+      this.remotePlayerInputs.delete(playerId);
+    }
+    this.networkPlayerCount = roster.length;
+  }
+
+  private createNetworkRemotePlayer(
+    playerId: string,
+    displayName: string,
+    x: number,
+    y: number,
+    simulateOnHost: boolean
+  ): NetworkRemotePlayer {
+    const sprite = simulateOnHost
+      ? this.physics.add.sprite(x, y, "characters", 0)
+      : this.add.sprite(x, y, "characters", 0);
+    sprite.setScale(2.4).setDepth(60).setTint(0x9bc6df);
+    if (simulateOnHost) {
+      const physicsSprite = sprite as Phaser.Physics.Arcade.Sprite;
+      physicsSprite.setCollideWorldBounds(true);
+      physicsSprite.body!.setSize(10, 11);
+      physicsSprite.body!.setOffset(3, 3);
+      this.physics.add.collider(physicsSprite, this.walls);
+    }
+
+    const remote: NetworkRemotePlayer = {
+      id: playerId,
+      displayName,
+      sprite,
+      keys: {},
+      updatedAt: 0,
+      stamina: 100,
+      sprintLocked: false,
+      lastMode: "Walking",
+      targetX: x,
+      targetY: y
+    };
+    this.remotePlayers.set(playerId, remote);
+    return remote;
+  }
+
+  private updateHostRemotePlayers(time: number, delta: number): void {
+    if (!this.networkRoom || this.networkMode !== "host") return;
+    this.syncHostNetworkPlayers();
+
+    for (const remote of this.remotePlayers.values()) {
+      const input = this.remotePlayerInputs.get(remote.id);
+      const keys = input && time - input.updatedAt <= 350 ? input.keys : {};
+      remote.keys = keys;
+
+      let dx = 0;
+      let dy = 0;
+      if (keys.left) dx -= 1;
+      if (keys.right) dx += 1;
+      if (keys.up) dy -= 1;
+      if (keys.down) dy += 1;
+
+      const moving = dx !== 0 || dy !== 0;
+      const sneaking = keys.sneak === true;
+      const sprinting = canSprint(!sneaking && keys.sprint === true && moving, remote.stamina, remote.sprintLocked);
+      const speed = sneaking
+        ? BALANCE.explorer.sneakSpeed
+        : sprinting
+          ? BALANCE.explorer.sprintSpeed
+          : BALANCE.explorer.walkSpeed;
+      const sprite = remote.sprite as Phaser.Physics.Arcade.Sprite;
+
+      if (moving) {
+        const direction = new Phaser.Math.Vector2(dx, dy).normalize();
+        sprite.setVelocity(direction.x * speed, direction.y * speed);
+        remote.lastMode = sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking";
+      } else {
+        sprite.setVelocity(0, 0);
+        remote.lastMode = "Resting";
+      }
+
+      const staminaState = updateStamina(
+        remote.stamina,
+        remote.sprintLocked,
+        sprinting,
+        delta,
+        BALANCE.explorer.staminaSeconds,
+        BALANCE.explorer.staminaRecoverySeconds
+      );
+      remote.stamina = staminaState.stamina;
+      remote.sprintLocked = staminaState.sprintLocked;
+    }
+  }
+
+  private receiveNetworkSnapshot(snapshot: Record<string, unknown>): void {
+    if (this.networkMode !== "client" || !this.networkRoom) return;
+    const sequence = Number(snapshot.sequence);
+    if (!Number.isSafeInteger(sequence) || sequence <= this.networkSnapshotSequence) return;
+    this.networkSnapshotSequence = sequence;
+
+    const players = Array.isArray(snapshot.players) ? snapshot.players as Array<Record<string, unknown>> : [];
+    const visiblePlayerIds = new Set<string>();
+    for (const player of players) {
+      if (typeof player.id !== "string" || !Number.isFinite(player.x) || !Number.isFinite(player.y)) continue;
+      const playerId = player.id;
+      const x = Number(player.x);
+      const y = Number(player.y);
+      if (playerId === this.networkRoom.localPlayer.id) {
+        this.localNetworkTarget = { x, y };
+        if (Number.isFinite(player.stamina)) this.stamina = Number(player.stamina);
+        continue;
+      }
+
+      visiblePlayerIds.add(playerId);
+      const remote = this.remotePlayers.get(playerId) ??
+        this.createNetworkRemotePlayer(playerId, String(player.name ?? "Explorer"), x, y, false);
+      remote.displayName = String(player.name ?? remote.displayName);
+      remote.targetX = x;
+      remote.targetY = y;
+      if (Number.isFinite(player.stamina)) remote.stamina = Number(player.stamina);
+      if (typeof player.status === "string") remote.lastMode = player.status;
+    }
+
+    for (const [playerId, remote] of this.remotePlayers) {
+      if (visiblePlayerIds.has(playerId)) continue;
+      remote.sprite.destroy();
+      this.remotePlayers.delete(playerId);
+    }
+    this.networkPlayerCount = players.length;
+    if (Number.isFinite(snapshot.remainingMs)) this.remainingMs = Math.max(0, Number(snapshot.remainingMs));
+  }
+
+  private updateClientNetworkPlayers(delta: number): void {
+    if (this.networkMode !== "client") return;
+    const smoothing = Math.min(1, delta / 55);
+
+    if (this.localNetworkTarget) {
+      this.player.setPosition(
+        Phaser.Math.Linear(this.player.x, this.localNetworkTarget.x, smoothing),
+        Phaser.Math.Linear(this.player.y, this.localNetworkTarget.y, smoothing)
+      );
+    }
+    for (const remote of this.remotePlayers.values()) {
+      remote.sprite.setPosition(
+        Phaser.Math.Linear(remote.sprite.x, remote.targetX, smoothing),
+        Phaser.Math.Linear(remote.sprite.y, remote.targetY, smoothing)
+      );
+    }
+  }
+
+  private updateNetworkPlayerVisibility(): void {
+    if (!this.networkRoom) return;
+    const ambientRadius = BALANCE.vision.explorer.ambientRadius;
+    const walls = this.getVisionWallBounds();
+    for (const remote of this.remotePlayers.values()) {
+      const distance = Phaser.Math.Distance.Between(
+        this.player.x, this.player.y, remote.sprite.x, remote.sprite.y
+      );
+      const blocked = this.isPointBlockedByWall(remote.sprite.x, remote.sprite.y, walls);
+      const illuminated = this.isInsideFlashlight(remote.sprite.x, remote.sprite.y);
+      remote.sprite.setVisible(!blocked && (distance <= ambientRadius || illuminated));
+    }
+  }
+
+  private broadcastNetworkSnapshot(time: number): void {
+    if (!this.networkRoom || this.networkMode !== "host") return;
+    const players = [{
+      id: this.networkRoom.localPlayer.id,
+      name: this.networkRoom.localPlayer.displayName,
+      x: this.player.x,
+      y: this.player.y,
+      health: 100,
+      stamina: this.stamina,
+      status: this.lastMode
+    }];
+
+    for (const remote of this.remotePlayers.values()) {
+      players.push({
+        id: remote.id,
+        name: remote.displayName,
+        x: remote.sprite.x,
+        y: remote.sprite.y,
+        health: 100,
+        stamina: remote.stamina,
+        status: remote.lastMode
+      });
+    }
+
+    this.networkRoom.broadcastSnapshot({
+      sequence: ++this.networkSnapshotSequence,
+      serverTime: time,
+      remainingMs: this.remainingMs,
+      rooms: ROOMS,
+      players,
+      noiseDots: this.noiseEvents.map((event, index) => ({
+        id: "noise-" + index,
+        x: event.x,
+        y: event.y,
+        intensity: event.intensity,
+        expiresAt: event.expiresAt
+      })),
+      loot: this.loot.map((item) => ({
+        id: item.id,
+        x: item.x,
+        y: item.y,
+        kind: item.kind,
+        state: item.state
+      })),
+      discoveredRooms: [...this.exploredRooms],
+      visibleThreats: []
+    });
   }
 
   private updateFlashlight(): void {
@@ -980,6 +1301,10 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private updateInteractionPrompt(): void {
+    if (this.networkMode === "client") {
+      this.prompt.setText("ONLINE  ·  WASD move  ·  SHIFT sneak  ·  C sprint  ·  F flashlight  ·  M map");
+      return;
+    }
     let line = "WASD move  ·  SHIFT sneak  ·  C sprint  ·  G drop  ·  F flashlight  ·  M map";
     if (this.isAtVan()) {
       line = this.carried
@@ -1051,7 +1376,10 @@ export class ExploreScene extends Phaser.Scene {
       "THE MANSION  ·  " + minutes + ":" + remainder +
       "\nMONEY  $" + this.money + "     RELICS  " + relics + "/" + BALANCE.round.relicsToSecure +
       "\nCARRYING  " + carriedName +
-      "\nSTAMINA  " + bar + "   " + this.lastMode.toUpperCase()
+      "\nSTAMINA  " + bar + "   " + this.lastMode.toUpperCase() +
+      (this.networkRoom
+        ? "\nONLINE  " + this.networkRoom.roomCode + "   " + this.networkPlayerCount + "/4 EXPLORERS"
+        : "")
     );
   }
 
@@ -1118,11 +1446,17 @@ export class ExploreScene extends Phaser.Scene {
 
   private restartRun(): void {
     if (this.restarting) return;
+    if (this.networkRoom) {
+      this.networkRoom.close();
+      this.scene.start("MenuScene");
+      return;
+    }
     this.restarting = restartSceneIfEnded(this.scene, this.ended);
   }
 
   private handleSceneShutdown(): void {
     this.input.keyboard?.off("keydown", this.handleSceneKeydown, this);
+    this.networkRoom?.close();
     this.fogImage.destroy();
     if (this.textures.exists(FOG_TEXTURE_KEY)) {
       this.textures.remove(FOG_TEXTURE_KEY);
