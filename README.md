@@ -36,4 +36,16 @@ The included Kenney Roguelike Indoors, Roguelike Characters, RPG Audio, Particle
 
 ## Deployment
 
-The Vite build is configured for the /Cursed_Mansion/ GitHub Pages base path. A Pages workflow is included. This repository is currently private; GitHub Pages on a free personal account requires a public repository, so the workflow alone cannot make the game publicly accessible without changing hosting or visibility.
+The Vite build is configured for the /Cursed_Mansion/ GitHub Pages base path. The deployment workflow builds the app and then deploys its dist directory with GitHub Pages.
+
+### One-time GitHub Pages setup
+
+1. Open Settings → Pages for this repository.
+2. Under Build and deployment, set Source to GitHub Actions.
+3. Save, then open Actions and rerun the **Deploy The Mansion to GitHub Pages** workflow (or push another commit to main).
+
+The workflow now runs actions/configure-pages before building, so missing Pages configuration is detected early. That action reads the existing Pages setup; it cannot create a Pages site using the default GITHUB_TOKEN.
+
+**Repository plan requirement:** GitHub Free supports Pages only when the repository is public. GitHub Pro, Team, and Enterprise support Pages from private repositories. Making this repository public is not required on an eligible paid plan. Do not change visibility merely to fix the workflow unless you are comfortable publishing the source code.
+
+**Site visibility:** a GitHub Pages site published from a private repository is still public on the internet by default (private Pages publishing requires GitHub Enterprise Cloud). The game itself is intended to be public to anyone with its link.

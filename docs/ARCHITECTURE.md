@@ -41,6 +41,14 @@ Validate all client requests on the host. A client must never authoritatively se
 
 ## Hosting
 
-The intended public game URL is https://dainisssyt.github.io/Cursed_Mansion/. GitHub Pages on a free personal account requires the repository to be public; this repository is currently private, so the deployment workflow can be prepared but the site will not become publicly available until repository visibility or hosting is changed. Do not change repository visibility automatically.
+The intended public game URL is https://dainisssyt.github.io/Cursed_Mansion/. Vite is configured with the required /Cursed_Mansion/ base path.
+
+The Pages workflow first runs actions/configure-pages@v5 with the workflow token's pages:read permission. This verifies that a Pages site already exists and is configured for a custom GitHub Actions workflow. The action does not create an unconfigured Pages site; this is a one-time repository setting:
+
+1. Open repository Settings → Pages.
+2. Set Build and deployment → Source to GitHub Actions.
+3. Save, then rerun the deployment workflow.
+
+GitHub Free supports Pages only for public repositories. GitHub Pro, Team, and Enterprise support Pages from private repositories. A Pages site is public on the internet by default even if its source repository is private; private Pages publishing requires GitHub Enterprise Cloud. The repository's visibility must not be changed without explicit approval.
 
 Peer-to-peer calls may fail on restricted school, mobile, or corporate networks. Keep simulation code independent from PeerJS so a TURN relay or alternate host can be added later.
