@@ -49,11 +49,17 @@ export function purchaseEntityUpgrade(state, key, cost) {
   };
 }
 
-export function getEntityUpgradeEffects(state) {
+export function getEntityUpgradeEffects(state, tuning = {}) {
   const upgrades = state?.upgrades ?? {};
   return {
-    noiseLifetimeMultiplier: upgrades.lingeringEcho === true ? 1.5 : 1,
-    wispSpeedBonus: upgrades.wispHaste === true ? 30 : 0,
-    hauntedFurnitureLengthBonus: upgrades.hauntReach === true ? 80 : 0
+    noiseLifetimeMultiplier: upgrades.lingeringEcho === true
+      ? (Number.isFinite(tuning.lingeringEchoNoiseMultiplier) ? tuning.lingeringEchoNoiseMultiplier : 1.5)
+      : 1,
+    wispSpeedBonus: upgrades.wispHaste === true
+      ? (Number.isFinite(tuning.wispHasteSpeedBonus) ? tuning.wispHasteSpeedBonus : 30)
+      : 0,
+    hauntedFurnitureLengthBonus: upgrades.hauntReach === true
+      ? (Number.isFinite(tuning.hauntReachLengthBonus) ? tuning.hauntReachLengthBonus : 80)
+      : 0
   };
 }
