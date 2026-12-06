@@ -22,7 +22,14 @@ export function purchaseEntityUpgrade(
   reason: "invalid" | "owned" | "insufficient-dread" | null;
 };
 
-export function getEntityUpgradeEffects(state: EntityProgressionState): {
+export function getEntityUpgradeEffects(
+  state: EntityProgressionState,
+  tuning?: {
+    lingeringEchoNoiseMultiplier?: number;
+    wispHasteSpeedBonus?: number;
+    hauntReachLengthBonus?: number;
+  }
+): {
   noiseLifetimeMultiplier: number;
   wispSpeedBonus: number;
   hauntedFurnitureLengthBonus: number;
