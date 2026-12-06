@@ -12,6 +12,19 @@ import {
 import { withReadableTextPadding } from "../src/client/ui/textStyle.js";
 import { canSprint, updateStamina } from "../src/game/stamina.js";
 import { restartSceneIfEnded } from "../src/game/runLifecycle.js";
+import { getDropPosition } from "../src/game/lootDrop.js";
+import {
+  assignAvailableRole,
+  createInputMessage,
+  createJoinMessage,
+  createRoleFilteredSnapshot,
+  generateRoomCode,
+  isValidInputMessage,
+  isValidJoinMessage,
+  normalizeRoomCode,
+  roomPeerId,
+  ROLES
+} from "../src/net/protocol.js";
 
 const columns = 4;
 const rows = 3;
@@ -182,4 +195,104 @@ test("wall corners beyond flashlight range do not add redundant rays", () => {
   // 145 base ray directions plus the cone apex; the wall intersects the
   // range circle, but all four corners lie outside it and add no extra rays.
   assert.equal(polygon.length, 146);
+});
+
+
+test("dropping loot uses the Explorer's current position in every facing direction", () => {
+  const playerPositions = [
+    { x: 120, y: 240 },
+    { x: 1_200, y: 640 },
+    { x: 1_670, y: 880 }
+  ];
+
+  for (const position of playerPositions) {
+    assert.deepEqual(getDropPosition(position.x, position.y), position);
+  }
+  assert.deepEqual(getDropPosition(Number.NaN, Number.POSITIVE_INFINITY), { x: 0, y: 0 });
+});
+
+test("drop action is not blocked by walls or flashlight direction", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  const start = source.indexOf("private dropCarried(): void");
+  const end = source.indexOf("private depositCarried(): void", start);
+  assert.ok(start >= 0 && end > start, "dropCarried method should exist");
+  const dropMethod = source.slice(start, end);
+  assert.ok(dropMethod.includes("getDropPosition(this.player.x, this.player.y)"));
+  assert.ok(dropMethod.includes("item.sprite"));
+  assert.ok(dropMethod.includes(".setVisible(true)"));
+  assert.ok(!dropMethod.includes("isPointBlockedByWall"));
+  assert.ok(!dropMethod.includes("flashlightAngle"));
+});
+
+test("room codes are four letters, normalized, and produce stable PeerJS IDs", () => {
+  const code = generateRoomCode(() => 0);
+  assert.equal(code.length, 4);
+  assert.match(code, /^[A-HJ-NP-Z]{4}$/);
+  assert.equal(normalizeRoomCode(" abcd "), "ABCD");
+  assert.equal(normalizeRoomCode("A1CD"), null);
+  assert.equal(normalizeRoomCode("ABC"), null);
+  assert.equal(roomPeerId("abcd"), "mansion-abcd");
+  assert.equal(roomPeerId("A1CD"), null);
+});
+
+test("network join and input messages are versioned and contain requests, not authority", () => {
+  const join = createJoinMessage(ROLES.EXPLORER, "  Player One  ");
+  assert.equal(join.version, 1);
+  assert.equal(join.role, ROLES.EXPLORER);
+  assert.equal(join.displayName, "Player One");
+  assert.equal(isValidJoinMessage(join), true);
+  assert.equal(isValidJoinMessage(createJoinMessage("spectator", "Someone")), false);
+
+  const input = createInputMessage(4, { up: true, sprint: true, drop: true });
+  assert.equal(isValidInputMessage(input), true);
+  assert.deepEqual(input.keys, {
+    up: true, down: false, left: false, right: false,
+    sneak: false, sprint: true, interact: false, drop: true,
+    flashlight: false, map: false, buy: false
+  });
+  assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), true);
+  assert.equal(isValidInputMessage({
+    ...input,
+    keys: { ...input.keys, x: 500 }
+  }), false);
+  assert.equal(isValidInputMessage({ ...input, sequence: -1 }), false);
+});
+
+test("host role assignment allows one Entity and up to three Explorers", () => {
+  const players = [{ role: ROLES.ENTITY }, { role: ROLES.EXPLORER }, { role: ROLES.EXPLORER }];
+  assert.equal(assignAvailableRole(players, ROLES.ENTITY), null);
+  assert.equal(assignAvailableRole(players, ROLES.EXPLORER), ROLES.EXPLORER);
+  assert.equal(assignAvailableRole([...players, { role: ROLES.EXPLORER }], ROLES.EXPLORER), null);
+  assert.equal(assignAvailableRole(players, "observer"), null);
+});
+
+test("Entity snapshots contain noise and temporary spots but never live Explorer coordinates", () => {
+  const state = {
+    sequence: 12,
+    serverTime: 1_234,
+    remainingMs: 500_000,
+    rooms: [{ id: "room-1", name: "Library", row: 0, column: 0, wing: "Front Wing", secret: "hidden" }],
+    players: [{ id: "explorer-1", name: "Player", x: 150, y: 270, health: 100, status: "walking", inventory: ["relic"] }],
+    loot: [{ id: "relic-1", x: 800, y: 500, kind: "relic", state: "carried", owner: "explorer-1" }],
+    discoveredRooms: ["room-1"],
+    noiseDots: [{ id: "noise-1", x: 155, y: 270, intensity: 3, expiresAt: 2_000 }],
+    temporarySpots: [{ id: "spot-1", x: 150, y: 270, expiresAt: 3_000 }],
+    entityResources: { influence: 30, influenceCap: 100, dread: 15, private: "not sent" }
+  };
+
+  const entitySnapshot = createRoleFilteredSnapshot(state, ROLES.ENTITY);
+  assert.equal(entitySnapshot.type, "snapshot");
+  assert.deepEqual(entitySnapshot.noiseDots, [{ id: "noise-1", x: 155, y: 270, intensity: 3, expiresAt: 2_000 }]);
+  assert.deepEqual(entitySnapshot.temporarySpots, [{ id: "spot-1", x: 150, y: 270, expiresAt: 3_000 }]);
+  assert.deepEqual(entitySnapshot.entityResources, { influence: 30, influenceCap: 100, dread: 15 });
+  assert.equal("players" in entitySnapshot, false);
+  assert.equal("loot" in entitySnapshot, false);
+  assert.equal("discoveredRooms" in entitySnapshot, false);
+  assert.equal(entitySnapshot.rooms[0].secret, undefined);
+
+  const explorerSnapshot = createRoleFilteredSnapshot(state, ROLES.EXPLORER);
+  assert.equal(explorerSnapshot.players[0].x, 150);
+  assert.equal(explorerSnapshot.loot[0].state, "carried");
+  assert.deepEqual(explorerSnapshot.discoveredRooms, ["room-1"]);
+  assert.equal("entityResources" in explorerSnapshot, false);
 });
