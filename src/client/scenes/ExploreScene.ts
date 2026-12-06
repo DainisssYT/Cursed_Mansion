@@ -1177,22 +1177,23 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private interact(): void {
-    if (this.isAtVan()) {
-      if (this.carried) {
-        this.depositCarried();
-      } else {
-        this.showMessage("The van is your safe zone. Press B to buy the sealed-wing key.", 2200);
-      }
+    const atVan = this.isAtVan();
+    if (atVan && this.carried) {
+      this.depositCarried();
       return;
     }
 
+    // Check nearby dropped loot before falling back to van information. This
+    // also lets players pick up an item they dropped directly at the van.
     const item = this.nearestLoot();
     if (this.carried) {
       this.showMessage("Your hands are full. Return to the van first.", 1800);
       return;
     }
     if (!item) {
-      if (!this.gateUnlocked && this.distanceToNearestLockedGate() < 96) {
+      if (atVan) {
+        this.showMessage("The van is your safe zone. Press B to buy the sealed-wing key.", 2200);
+      } else if (!this.gateUnlocked && this.distanceToNearestLockedGate() < 96) {
         this.showMessage("The iron gate is locked. Buy a gate key at the van.", 2200);
       } else {
         this.showMessage("Nothing useful nearby.", 900);
