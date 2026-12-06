@@ -726,7 +726,8 @@ test("Entity snapshots contain noise, temporary marks and resources but no Explo
     gameEnded: false,
     noiseDots: [{ id: "noise", x: 180, y: 230, intensity: 3, expiresAt: 5800 }],
     temporarySpots: [{ id: "echo-1", x: 180, y: 230, expiresAt: 8000 }],
-    entityResources: { influence: 72, influenceCap: 100, dread: 4 }
+    entityResources: { influence: 72, influenceCap: 100, dread: 4 },
+    gameEnded: true
   }, ROLES.ENTITY);
 
   assert.equal(snapshot.rooms.length, ROOMS.length);
@@ -737,7 +738,8 @@ test("Entity snapshots contain noise, temporary marks and resources but no Explo
     { id: "echo-1", x: 180, y: 230, expiresAt: 8000 }
   ]);
   assert.deepEqual(snapshot.entityResources, { influence: 72, influenceCap: 100, dread: 4 });
-  for (const hidden of ["players", "loot", "teamMoney", "gateUnlocked", "gameEnded", "discoveredRooms"]) {
+  assert.equal(snapshot.gameEnded, true);
+  for (const hidden of ["players", "loot", "teamMoney", "gateUnlocked", "discoveredRooms"]) {
     assert.equal(hidden in snapshot, false, hidden + " must never be sent to Entity");
   }
 });
@@ -753,6 +755,7 @@ test("Entity can be joined from the menu and routes into a separate overhead sce
   assert.ok(menu.includes('"JOIN AS ENTITY"'));
   assert.ok(menu.includes('this.startNetworkLobby("join-entity")'));
   assert.ok(lobby.includes('role: this.mode === "join-entity" ? "entity" : "explorer"'));
+  assert.ok(lobby.includes('player.role === "entity" ? "The Entity" : player.displayName'));
   assert.ok(lobby.includes('this.mode === "join-entity" ? "EntityScene" : "ExploreScene"'));
   assert.ok(main.includes("import { EntityScene }"));
   assert.ok(main.includes("ExploreScene, EntityScene"));
