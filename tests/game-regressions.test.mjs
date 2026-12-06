@@ -539,3 +539,16 @@ test("online Explorer movement sends inputs only and host publishes 15 Hz snapsh
   assert.ok(source.includes("this.networkRoom.broadcastSnapshot({"));
   assert.ok(source.includes("if (this.networkMode !== \"client\")"));
 });
+
+
+test("host turns remote walking and sprinting into distinct noise strengths", async () => {
+  const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  const start = source.indexOf("private updateHostRemotePlayers(time: number, delta: number): void");
+  const end = source.indexOf("private receiveNetworkSnapshot", start);
+  assert.ok(start >= 0 && end > start);
+  const method = source.slice(start, end);
+  assert.ok(method.includes("if (moving && !sneaking && time >= remote.nextNoiseAt)"));
+  assert.ok(method.includes("intensity: sprinting ? 3 : 1"));
+  assert.ok(method.includes("this.noiseEvents.push({"));
+  assert.ok(method.includes("remote.nextNoiseAt = time + (sprinting ? 350 : 650)"));
+});
