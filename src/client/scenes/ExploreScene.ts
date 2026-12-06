@@ -1713,10 +1713,10 @@ export class ExploreScene extends Phaser.Scene {
       if (lifeState !== LIFE_STATES.ALIVE) return;
       if (Phaser.Math.Distance.Between(wisp.x, wisp.y, x, y) > BALANCE.entity.wispTouchRadius) return;
       if (isPointBlockedByWalls(wisp.x, wisp.y, x, y, this.getVisionWallBounds())) return;
-      if (!canWispHit(this.entityWisp, playerId, time, BALANCE.entity.wispHitCooldownMs)) return;
+      if (!canWispHit(wisp, playerId, time, BALANCE.entity.wispHitCooldownMs)) return;
 
-      if (!applyDamage()) return;
-      this.entityWisp = recordWispHit(this.entityWisp!, playerId, time);
+      this.entityWisp = recordWispHit(wisp, playerId, time);
+      applyDamage();
       applyStun();
     };
 
