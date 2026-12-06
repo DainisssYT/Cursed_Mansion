@@ -1532,8 +1532,37 @@ export class ExploreScene extends Phaser.Scene {
           id: String(wispThreat.id),
           x: Number(wispThreat.x),
           y: Number(wispThreat.y),
+          targetX: Number(wispThreat.x),
+          targetY: Number(wispThreat.y),
           expiresAt: this.time.now + Math.max(0, Number(wispThreat.expiresAt) - Number(snapshot.serverTime ?? 0)),
           lastHitAtByPlayer: {}
+        }
+      : null;
+
+    const furnitureThreat = threats.find((threat) =>
+      threat.kind === "haunted-furniture" &&
+      typeof threat.id === "string" &&
+      Number.isFinite(threat.x) && Number.isFinite(threat.y) &&
+      Number.isFinite(threat.dx) && Number.isFinite(threat.dy) &&
+      Number.isFinite(threat.length) && Number.isFinite(threat.width) &&
+      Number.isFinite(threat.warningEndsAt) && Number.isFinite(threat.chargeEndsAt) &&
+      Number.isFinite(threat.expiresAt)
+    );
+    const serverTime = Number.isFinite(snapshot.serverTime) ? Number(snapshot.serverTime) : 0;
+    this.hauntedFurnitureAttack = furnitureThreat
+      ? {
+          id: String(furnitureThreat.id),
+          x: Number(furnitureThreat.x),
+          y: Number(furnitureThreat.y),
+          dx: Number(furnitureThreat.dx),
+          dy: Number(furnitureThreat.dy),
+          length: Number(furnitureThreat.length),
+          width: Number(furnitureThreat.width),
+          warningEndsAt: this.time.now + Math.max(0, Number(furnitureThreat.warningEndsAt) - serverTime),
+          chargeEndsAt: this.time.now + Math.max(0, Number(furnitureThreat.chargeEndsAt) - serverTime),
+          expiresAt: this.time.now + Math.max(0, Number(furnitureThreat.expiresAt) - serverTime),
+          previousDistance: 0,
+          hitPlayerIds: []
         }
       : null;
 
@@ -1997,6 +2026,35 @@ export class ExploreScene extends Phaser.Scene {
       });
     }
 
+    const visibleThreats: Array<Record<string, unknown>> = [];
+    if (this.entityWisp && this.entityWisp.expiresAt > time) {
+      visibleThreats.push({
+        id: this.entityWisp.id,
+        kind: "wisp",
+        x: this.entityWisp.x,
+        y: this.entityWisp.y,
+        state: "active",
+        expiresAt: this.entityWisp.expiresAt
+      });
+    }
+    const furnitureAttack = this.hauntedFurnitureAttack;
+    if (furnitureAttack && furnitureAttack.expiresAt > time) {
+      visibleThreats.push({
+        id: furnitureAttack.id,
+        kind: "haunted-furniture",
+        x: furnitureAttack.x,
+        y: furnitureAttack.y,
+        dx: furnitureAttack.dx,
+        dy: furnitureAttack.dy,
+        length: furnitureAttack.length,
+        width: furnitureAttack.width,
+        state: time < furnitureAttack.warningEndsAt ? "warning" : "charging",
+        warningEndsAt: furnitureAttack.warningEndsAt,
+        chargeEndsAt: furnitureAttack.chargeEndsAt,
+        expiresAt: furnitureAttack.expiresAt
+      });
+    }
+
     this.networkRoom.broadcastSnapshot({
       sequence: ++this.networkSnapshotSequence,
       serverTime: time,
@@ -2015,7 +2073,8 @@ export class ExploreScene extends Phaser.Scene {
         influence: this.entityInfluence,
         influenceCap: BALANCE.entity.influenceCap,
         dread: this.entityDread,
-        wispCooldownMsRemaining: Math.max(0, this.nextWispReadyAt - time)
+        wispCooldownMsRemaining: Math.max(0, this.nextWispReadyAt - time),
+        hauntedFurnitureCooldownMsRemaining: Math.max(0, this.nextFurnitureReadyAt - time)
       },
       loot: this.loot.map((item) => ({
         id: item.id,
@@ -2032,16 +2091,7 @@ export class ExploreScene extends Phaser.Scene {
       gameEnded: this.ended,
       explorersWon: this.won,
       discoveredRooms: [...this.exploredRooms],
-      visibleThreats: this.entityWisp && this.entityWisp.expiresAt > time
-        ? [{
-            id: this.entityWisp.id,
-            kind: "wisp",
-            x: this.entityWisp.x,
-            y: this.entityWisp.y,
-            state: "active",
-            expiresAt: this.entityWisp.expiresAt
-          }]
-        : []
+      visibleThreats
     });
   }
 
