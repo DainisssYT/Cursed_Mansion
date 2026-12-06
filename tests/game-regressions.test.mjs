@@ -350,7 +350,8 @@ test("network join and input messages are versioned and contain requests, not au
     up: true, down: false, left: false, right: false,
     sneak: false, sprint: true, interact: false, drop: true,
     flashlight: false, map: false, buy: false, entityPulse: false, summonWisp: false,
-    revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false
+    revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false,
+    hauntFurniture: false
   });
   assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
   assert.equal(isValidInputMessage({
@@ -596,14 +597,14 @@ test("network action keys are transmitted and rising edges only trigger each act
   const first = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {});
   assert.deepEqual(first, {
     interact: true, drop: true, buy: false, entityPulse: false, summonWisp: false,
-    medkit: false, buyBandage: false, buyMedkit: false
+    medkit: false, buyBandage: false, buyMedkit: false, hauntFurniture: false
   });
   const held = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {
     interact: true, drop: true, buy: false
   });
   assert.deepEqual(held, {
     interact: false, drop: false, buy: false, entityPulse: false, summonWisp: false,
-    medkit: false, buyBandage: false, buyMedkit: false
+    medkit: false, buyBandage: false, buyMedkit: false, hauntFurniture: false
   });
 });
 
@@ -1213,7 +1214,7 @@ test("host Wisp damages and stuns both local and remote Explorers, while snapsho
   assert.ok(scene.includes("this.applyLocalStun(BALANCE.entity.wispStunMs)"));
   assert.ok(scene.includes("this.applyRemoteDamage(remote, BALANCE.entity.wispDamage, \"the Wisp\")"));
   assert.ok(scene.includes("this.applyRemoteStun(remote, BALANCE.entity.wispStunMs)"));
-  assert.ok(scene.includes("visibleThreats: this.entityWisp"));
+  assert.ok(scene.includes("const visibleThreats: Array<Record<string, unknown>> = []"));
   assert.ok(protocol.includes('snapshot.visibleThreats = pickList'));
   assert.ok(!protocol.slice(protocol.indexOf("} else {", protocol.indexOf("export function createRoleFilteredSnapshot"))).includes("visibleThreats"));
 });
