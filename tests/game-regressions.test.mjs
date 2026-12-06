@@ -1321,6 +1321,8 @@ test("haunted furniture is an edge-triggered Entity-only input", async () => {
   assert.ok(entity.includes("hauntFurniture: this.keys.haunt.isDown"));
   assert.ok(entity.includes("private requestHauntedFurniture(): void"));
   assert.ok(entity.includes("F  ·  HAUNT FURNITURE"));
+  assert.ok(entity.includes("The Entity needs a recent noise trace to aim the furniture charge."));
+  assert.ok(entity.includes("width < 960 ? 220 : 520"));
 });
 
 test("haunted furniture uses plan balance and only damages through a visible, unblocked lane", async () => {
