@@ -70,7 +70,16 @@ export const BALANCE = {
     wispDamage: 25,
     wispStunMs: 3_000,
     wispTouchRadius: 28,
-    wispHitCooldownMs: 3_000
+    wispHitCooldownMs: 3_000,
+    hauntedFurnitureUnlockDread: 60,
+    hauntedFurnitureInfluenceCost: 30,
+    hauntedFurnitureCooldownMs: 25_000,
+    hauntedFurnitureWarningMs: 1_200,
+    hauntedFurnitureChargeSpeed: 420,
+    hauntedFurnitureLength: 240,
+    hauntedFurnitureLaneWidth: 48,
+    hauntedFurnitureDamage: 30,
+    hauntedFurnitureKnockback: 56
   },
   audio: {
     footstepVolume: 0.1,
