@@ -10,7 +10,7 @@ const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const INPUT_KEYS = Object.freeze([
   "up", "down", "left", "right", "sneak", "sprint", "interact", "drop",
   "flashlight", "map", "buy", "entityPulse",
-  "revive", "bandage", "medkit", "buyBandage", "buyMedkit", "summonWisp", "hauntFurniture"
+  "revive", "bandage", "medkit", "buyBandage", "buyMedkit", "summonWisp", "hauntFurniture", "buyLingeringEcho", "buyWispHaste", "buyHauntReach"
 ]);
 
 export function normalizeRoomCode(value) {
