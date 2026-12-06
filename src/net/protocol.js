@@ -9,7 +9,8 @@ export const ROLES = Object.freeze({
 const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const INPUT_KEYS = Object.freeze([
   "up", "down", "left", "right", "sneak", "sprint", "interact", "drop",
-  "flashlight", "map", "buy", "entityPulse"
+  "flashlight", "map", "buy", "entityPulse",
+  "revive", "bandage", "medkit", "buyBandage", "buyMedkit"
 ]);
 
 export function normalizeRoomCode(value) {
