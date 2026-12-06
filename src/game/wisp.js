@@ -7,6 +7,8 @@ export function createWispState(id, x, y, now, durationMs) {
     id,
     x,
     y,
+    targetX: x,
+    targetY: y,
     expiresAt: now + durationMs,
     lastHitAtByPlayer: {}
   };
