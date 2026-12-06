@@ -1711,7 +1711,7 @@ export class ExploreScene extends Phaser.Scene {
       x: number,
       y: number,
       lifeState: string,
-      applyDamage: () => void,
+      applyDamage: () => boolean,
       applyStun: () => void
     ) => {
       if (lifeState !== LIFE_STATES.ALIVE) return;
@@ -1720,8 +1720,9 @@ export class ExploreScene extends Phaser.Scene {
       const currentWisp = this.entityWisp;
       if (!currentWisp || !canWispHit(currentWisp, playerId, time, BALANCE.entity.wispHitCooldownMs)) return;
 
+      // A fresh revive-protection window prevents both damage and its stun.
+      if (!applyDamage()) return;
       this.entityWisp = recordWispHit(currentWisp, playerId, time);
-      applyDamage();
       applyStun();
     };
 
