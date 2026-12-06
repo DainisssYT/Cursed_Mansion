@@ -152,6 +152,7 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
   } else {
     snapshot.temporarySpots = pickList(state.temporarySpots, ["id", "x", "y", "expiresAt"]);
     snapshot.entityResources = pick(state.entityResources, ["influence", "influenceCap", "dread"]);
+    snapshot.gameEnded = state.gameEnded === true;
   }
 
   return snapshot;
