@@ -854,7 +854,7 @@ test("Entity ability input reaches the host with Entity role and is not movement
     role: ROLES.EXPLORER,
     displayName: "Host Explorer",
     peerFactory: (id) => new FakePeer(id),
-    codeFactory: () => "PULSE",
+    codeFactory: () => "PULS",
     callbacks: { onInput: (input) => inputs.push(input) }
   });
   const entity = await PeerRoom.join({
