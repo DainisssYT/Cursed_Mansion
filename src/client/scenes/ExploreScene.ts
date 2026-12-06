@@ -143,7 +143,7 @@ export class ExploreScene extends Phaser.Scene {
     if (!texture) throw new Error("Could not create the Explorer vision texture.");
     this.fogTexture = texture;
     this.fogContext = texture.getContext();
-    this.fogImage = this.add.image(0, 0, fogKey)
+    this.fogImage = this.add.image(0, 0, FOG_TEXTURE_KEY)
       .setOrigin(0)
       .setScale(1 / fogScale)
       .setDepth(40);
@@ -457,8 +457,6 @@ export class ExploreScene extends Phaser.Scene {
       walls
     );
     this.fillWorldPolygon(this.flashlightGraphic, this.flashlightVisibilityPolygon, 0xffdca2, 0.075);
-    this.flashlightGraphic.fillStyle(0xffe8be, 0.025);
-    this.flashlightGraphic.fillCircle(this.player.x, this.player.y, 36);
   }
 
   private getVisionWallBounds(): WallBounds[] {
