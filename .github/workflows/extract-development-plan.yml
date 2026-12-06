@@ -1,0 +1,12 @@
+name: Extract development plan
+on:
+  push:
+    branches:
+      - temp/extract-development-plan
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Print development plan
+        run: python3 scripts/extract-development-plan.py
