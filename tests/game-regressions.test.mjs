@@ -10,6 +10,8 @@ import {
   isPointBlockedByWalls
 } from "../src/game/visibility.js";
 import { withReadableTextPadding } from "../src/client/ui/textStyle.js";
+import { EventEmitter } from "node:events";
+import { PeerRoom } from "../src/net/peerRoom.js";
 import { canSprint, updateStamina } from "../src/game/stamina.js";
 import { restartSceneIfEnded } from "../src/game/runLifecycle.js";
 import { getDropPosition } from "../src/game/lootDrop.js";
@@ -25,6 +27,81 @@ import {
   roomPeerId,
   ROLES
 } from "../src/net/protocol.js";
+
+
+class FakeDataConnection extends EventEmitter {
+  constructor(peer) {
+    super();
+    this.peer = peer;
+    this.open = false;
+    this.other = null;
+  }
+
+  send(data) {
+    if (!this.open || !this.other?.open) throw new Error("Connection is closed.");
+    this.other.emit("data", data);
+  }
+
+  close() {
+    if (!this.open) return;
+    this.open = false;
+    this.emit("close");
+    if (this.other?.open) {
+      this.other.open = false;
+      this.other.emit("close");
+    }
+  }
+}
+
+class FakePeer extends EventEmitter {
+  static peers = new Map();
+  static nextId = 0;
+
+  constructor(id) {
+    super();
+    this.id = id || "guest-" + (++FakePeer.nextId);
+    this.open = false;
+    queueMicrotask(() => {
+      if (FakePeer.peers.has(this.id)) {
+        const error = new Error("Peer ID is already in use.");
+        error.type = "unavailable-id";
+        this.emit("error", error);
+        return;
+      }
+      FakePeer.peers.set(this.id, this);
+      this.open = true;
+      this.emit("open", this.id);
+    });
+  }
+
+  connect(peerId) {
+    const remotePeer = FakePeer.peers.get(peerId);
+    const localConnection = new FakeDataConnection(peerId);
+    const remoteConnection = new FakeDataConnection(this.id);
+    localConnection.other = remoteConnection;
+    remoteConnection.other = localConnection;
+
+    queueMicrotask(() => {
+      if (!remotePeer) {
+        const error = new Error("Could not connect to peer.");
+        error.type = "peer-unavailable";
+        localConnection.emit("error", error);
+        return;
+      }
+      localConnection.open = true;
+      remoteConnection.open = true;
+      remotePeer.emit("connection", remoteConnection);
+      localConnection.emit("open");
+    });
+    return localConnection;
+  }
+
+  destroy() {
+    FakePeer.peers.delete(this.id);
+    this.open = false;
+    this.emit("close");
+  }
+}
 
 const columns = 4;
 const rows = 3;
@@ -296,4 +373,75 @@ test("Entity snapshots contain noise and temporary spots but never live Explorer
   assert.equal(explorerSnapshot.loot[0].state, "carried");
   assert.deepEqual(explorerSnapshot.discoveredRooms, ["room-1"]);
   assert.equal("entityResources" in explorerSnapshot, false);
+});
+
+
+test("PeerJS host and guest establish a room and exchange host-authoritative input", async () => {
+  FakePeer.peers.clear();
+  const inputs = [];
+  const host = await PeerRoom.createHost({
+    role: ROLES.EXPLORER,
+    displayName: "Host",
+    peerFactory: (id) => new FakePeer(id),
+    codeFactory: () => "MANS".replace("M", "A"),
+    callbacks: { onInput: (input) => inputs.push(input) }
+  });
+
+  const snapshots = [];
+  const guest = await PeerRoom.join({
+    roomCode: host.roomCode,
+    role: ROLES.EXPLORER,
+    displayName: "Guest",
+    peerFactory: (id) => new FakePeer(id),
+    callbacks: { onSnapshot: (snapshot) => snapshots.push(snapshot) }
+  });
+
+  assert.equal(guest.localPlayer.role, ROLES.EXPLORER);
+  assert.equal(host.getPlayers().length, 2);
+  assert.equal(guest.sendInput({ up: true, sprint: true }), true);
+  assert.equal(inputs.length, 1);
+  assert.deepEqual(inputs[0].keys.up, true);
+  assert.deepEqual(inputs[0].keys.sprint, true);
+  assert.equal("x" in inputs[0], false);
+
+  const state = {
+    sequence: 1,
+    serverTime: 100,
+    remainingMs: 200_000,
+    rooms: [],
+    players: [
+      { id: host.localPlayer.id, name: "Host", x: 100, y: 120, health: 100 },
+      { id: guest.localPlayer.id, name: "Guest", x: 140, y: 120, health: 100 }
+    ],
+    noiseDots: []
+  };
+  assert.equal(host.broadcastSnapshot(state), 1);
+  assert.equal(snapshots.length, 1);
+  assert.equal(snapshots[0].players.length, 2);
+
+  guest.close();
+  assert.equal(host.getPlayers().length, 1);
+  host.close();
+});
+
+test("PeerJS rooms reject a second Entity role instead of silently assigning it", async () => {
+  FakePeer.peers.clear();
+  const host = await PeerRoom.createHost({
+    role: ROLES.ENTITY,
+    displayName: "Entity",
+    peerFactory: (id) => new FakePeer(id),
+    codeFactory: () => "WXYZ"
+  });
+
+  await assert.rejects(
+    PeerRoom.join({
+      roomCode: host.roomCode,
+      role: ROLES.ENTITY,
+      displayName: "Impostor",
+      peerFactory: (id) => new FakePeer(id)
+    }),
+    /already has an Entity/
+  );
+  assert.equal(host.getPlayers().length, 1);
+  host.close();
 });
