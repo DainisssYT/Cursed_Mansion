@@ -1034,6 +1034,12 @@ export class ExploreScene extends Phaser.Scene {
       const keys = input && time - input.updatedAt <= 350 ? input.keys : {};
       const pressedActions = getPressedNetworkActions(keys, remote.keys);
       remote.keys = keys;
+      this.updateRemoteHealth(remote, delta);
+
+      const sprite = remote.sprite as Phaser.Physics.Arcade.Sprite;
+      const downed = remote.lifeState === LIFE_STATES.DOWNED;
+      const respawning = remote.lifeState === LIFE_STATES.RESPAWNING;
+      const stunned = remote.stunMsRemaining > 0;
 
       let dx = 0;
       let dy = 0;
@@ -1043,38 +1049,42 @@ export class ExploreScene extends Phaser.Scene {
       if (keys.down) dy += 1;
 
       const moving = dx !== 0 || dy !== 0;
-      const sneaking = keys.sneak === true;
-      const sprinting = canSprint(!sneaking && keys.sprint === true && moving, remote.stamina, remote.sprintLocked);
-      const speed = sneaking
-        ? BALANCE.explorer.sneakSpeed
-        : sprinting
-          ? BALANCE.explorer.sprintSpeed
-          : BALANCE.explorer.walkSpeed;
-      const sprite = remote.sprite as Phaser.Physics.Arcade.Sprite;
+      const sneaking = !downed && keys.sneak === true;
+      const sprinting = !downed && !respawning && !stunned &&
+        canSprint(!sneaking && keys.sprint === true && moving, remote.stamina, remote.sprintLocked);
+      const speed = respawning || stunned
+        ? 0
+        : downed
+          ? BALANCE.explorer.downedCrawlSpeed
+          : sneaking
+            ? BALANCE.explorer.sneakSpeed
+            : sprinting
+              ? BALANCE.explorer.sprintSpeed
+              : BALANCE.explorer.walkSpeed;
 
-      if (moving) {
+      if (moving && speed > 0) {
         const direction = new Phaser.Math.Vector2(dx, dy).normalize();
         sprite.setVelocity(direction.x * speed, direction.y * speed);
-        remote.lastMode = sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking";
+        remote.lastMode = downed ? "DOWNED" : sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking";
       } else {
         sprite.setVelocity(0, 0);
-        remote.lastMode = "Resting";
+        remote.lastMode = downed ? "DOWNED" : respawning ? "RESPAWNING" : stunned ? "STUNNED" : "Resting";
       }
 
-      const staminaState = updateStamina(
-        remote.stamina,
-        remote.sprintLocked,
-        sprinting,
-        delta,
-        BALANCE.explorer.staminaSeconds,
-        BALANCE.explorer.staminaRecoverySeconds
-      );
-      remote.stamina = staminaState.stamina;
-      remote.sprintLocked = staminaState.sprintLocked;
+      if (!downed && !respawning) {
+        const staminaState = updateStamina(
+          remote.stamina,
+          remote.sprintLocked,
+          sprinting,
+          delta,
+          BALANCE.explorer.staminaSeconds,
+          BALANCE.explorer.staminaRecoverySeconds
+        );
+        remote.stamina = staminaState.stamina;
+        remote.sprintLocked = staminaState.sprintLocked;
+      }
 
-      // Remote walking and sprinting create the same host-owned noise events
-      // as local movement, so the future Entity role will hear the whole team.
-      if (moving && !sneaking && time >= remote.nextNoiseAt) {
+      if (moving && !respawning && !stunned && time >= remote.nextNoiseAt) {
         this.noiseEvents.push({
           x: sprite.x,
           y: sprite.y,
@@ -1085,9 +1095,16 @@ export class ExploreScene extends Phaser.Scene {
         remote.nextNoiseAt = time + (sprinting ? 350 : 650);
       }
 
-      if (pressedActions.interact) this.interactForRemotePlayer(remote);
-      if (pressedActions.drop) this.dropForRemotePlayer(remote);
-      if (pressedActions.buy) this.buyGateKeyAt(sprite.x, sprite.y);
+      if (remote.lifeState === LIFE_STATES.ALIVE) {
+        if (pressedActions.interact) this.interactForRemotePlayer(remote);
+        if (pressedActions.drop) this.dropForRemotePlayer(remote);
+        if (pressedActions.buy) this.buyGateKeyAt(sprite.x, sprite.y);
+        if (pressedActions.medkit) this.useMedkitOnRemote(remote);
+        if (pressedActions.buyBandage) this.buyBandageAt(sprite.x, sprite.y, remote);
+        if (pressedActions.buyMedkit) this.buyMedkitAt(sprite.x, sprite.y, remote);
+      }
+      this.updateReviveChannel(remote.id, sprite.x, sprite.y, keys.revive === true, delta);
+      this.updateBandageChannel(remote.id, sprite.x, sprite.y, keys.bandage === true, delta);
       this.updateRemoteCarriedLootVisual(remote);
     }
   }
