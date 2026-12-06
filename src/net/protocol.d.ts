@@ -19,6 +19,11 @@ export interface InputKeys {
   map?: boolean;
   buy?: boolean;
   entityPulse?: boolean;
+  revive?: boolean;
+  bandage?: boolean;
+  medkit?: boolean;
+  buyBandage?: boolean;
+  buyMedkit?: boolean;
 }
 
 export interface NetworkInputMessage {
