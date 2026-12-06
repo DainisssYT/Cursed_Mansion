@@ -766,7 +766,7 @@ test("Entity view renders the mansion map and noise traces without reading any p
   assert.ok(source.includes("temporarySpots"));
   assert.ok(source.includes("private drawSignals(time: number): void"));
   assert.ok(source.includes("OVERHEAD MAP  ·  NOISE TRACES ONLY"));
-  assert.ok(source.includes("private influence = BALANCE.entity.startingInfluence"));
+  assert.ok(source.includes("private influence: number = BALANCE.entity.startingInfluence"));
   assert.ok(!source.includes("snapshot.players"));
   assert.ok(!source.includes("snapshot.loot"));
   assert.ok(!source.includes("player.x"));
