@@ -13,6 +13,14 @@ import { getPressedNetworkActions } from "../../game/networkActions.js";
 import { getEchoPulseTarget } from "../../game/entitySignals.js";
 import { canWispHit, createWispState, findNearestWispNoise, getWispNextPosition, recordWispHit } from "../../game/wisp.js";
 import { getHauntedFurnitureLane, isWithinHauntedFurnitureSweep } from "../../game/hauntedFurniture.js";
+import {
+  createEntityProgressionState,
+  gainEntityDread,
+  getEntityUpgradeEffects,
+  purchaseEntityUpgrade as purchaseEntityUpgradeState,
+  type EntityProgressionState,
+  type EntityUpgradeKey
+} from "../../game/entityProgression.js";
 import { claimLoot, dropLoot, secureLoot } from "../../game/teamLoot.js";
 import {
   LIFE_STATES,
@@ -175,7 +183,7 @@ export class ExploreScene extends Phaser.Scene {
   private networkPlayerCount = 1;
   private entityInputKeys: Record<string, boolean> = {};
   private entityInfluence: number = BALANCE.entity.startingInfluence;
-  private entityDread = 0;
+  private entityProgression: EntityProgressionState = createEntityProgressionState();
   private nextEntityDreadAt = BALANCE.entity.dreadGainIntervalMs;
   private nextEntitySpotId = 0;
   private entityTemporarySpots: TemporarySpot[] = [];
@@ -277,7 +285,7 @@ export class ExploreScene extends Phaser.Scene {
     this.networkPlayerCount = 1;
     this.entityInputKeys = {};
     this.entityInfluence = BALANCE.entity.startingInfluence;
-    this.entityDread = 0;
+    this.entityProgression = createEntityProgressionState();
     this.nextEntityDreadAt = BALANCE.entity.dreadGainIntervalMs;
     this.nextEntitySpotId = 0;
     this.entityTemporarySpots = [];
@@ -757,7 +765,7 @@ export class ExploreScene extends Phaser.Scene {
 
   private addEntityDread(amount: number): void {
     if (!this.networkRoom || this.networkMode !== "host" || amount <= 0) return;
-    this.entityDread += amount;
+    this.entityProgression = gainEntityDread(this.entityProgression, amount);
   }
 
   private applyLocalDamage(amount: number, source: string): boolean {
@@ -974,7 +982,7 @@ export class ExploreScene extends Phaser.Scene {
           y: this.player.y,
           intensity: sprinting ? 3 : 1,
           createdAt: time,
-          expiresAt: time + (sprinting ? 2400 : 1100)
+          expiresAt: this.getNoiseExpiryAt(time, sprinting ? 2400 : 1100)
         });
         this.nextNoiseAt = time + (sprinting ? 350 : 650);
       }
@@ -1007,6 +1015,9 @@ export class ExploreScene extends Phaser.Scene {
           if (pressed.entityPulse) this.activateEntityPulse();
           if (pressed.summonWisp) this.activateEntityWisp();
           if (pressed.hauntFurniture) this.activateHauntedFurniture();
+          if (pressed.buyLingeringEcho) this.buyEntityUpgrade("lingeringEcho");
+          if (pressed.buyWispHaste) this.buyEntityUpgrade("wispHaste");
+          if (pressed.buyHauntReach) this.buyEntityUpgrade("hauntReach");
           return;
         }
         if (input.role !== "explorer") return;
@@ -1166,7 +1177,7 @@ export class ExploreScene extends Phaser.Scene {
           y: sprite.y,
           intensity: sprinting ? 3 : 1,
           createdAt: time,
-          expiresAt: time + (sprinting ? 2400 : 1100)
+          expiresAt: this.getNoiseExpiryAt(time, sprinting ? 2400 : 1100)
         });
         remote.nextNoiseAt = time + (sprinting ? 350 : 650);
       }
@@ -1696,9 +1707,33 @@ export class ExploreScene extends Phaser.Scene {
       this.entityInfluence + BALANCE.entity.influenceRegenPerSecond * delta / 1000
     );
     while (time >= this.nextEntityDreadAt) {
-      this.entityDread += 1;
+      this.entityProgression = gainEntityDread(this.entityProgression, 1);
       this.nextEntityDreadAt += BALANCE.entity.dreadGainIntervalMs;
     }
+  }
+
+  private getEntityUpgradeEffects() {
+    return getEntityUpgradeEffects(this.entityProgression, {
+      lingeringEchoNoiseMultiplier: BALANCE.entity.lingeringEchoNoiseMultiplier,
+      wispHasteSpeedBonus: BALANCE.entity.wispHasteSpeedBonus,
+      hauntReachLengthBonus: BALANCE.entity.hauntReachLengthBonus
+    });
+  }
+
+  private buyEntityUpgrade(key: EntityUpgradeKey): void {
+    if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;
+    const costs: Record<EntityUpgradeKey, number> = {
+      lingeringEcho: BALANCE.entity.lingeringEchoCost,
+      wispHaste: BALANCE.entity.wispHasteCost,
+      hauntReach: BALANCE.entity.hauntReachCost
+    };
+    const purchase = purchaseEntityUpgradeState(this.entityProgression, key, costs[key]);
+    if (!purchase.purchased) return;
+    this.entityProgression = purchase.state;
+  }
+
+  private getNoiseExpiryAt(now: number, baseDurationMs: number): number {
+    return now + baseDurationMs * this.getEntityUpgradeEffects().noiseLifetimeMultiplier;
   }
 
   private activateEntityPulse(): void {
@@ -1722,7 +1757,7 @@ export class ExploreScene extends Phaser.Scene {
     if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;
     const now = this.time.now;
 
-    if (this.entityDread < BALANCE.entity.wispUnlockDread) return;
+    if (this.entityProgression.dreadEarned < BALANCE.entity.wispUnlockDread) return;
     if (now < this.nextWispReadyAt) return;
     if (this.entityWisp && this.entityWisp.expiresAt > now) return;
     if (this.entityInfluence < BALANCE.entity.wispInfluenceCost) return;
@@ -1765,7 +1800,7 @@ export class ExploreScene extends Phaser.Scene {
       wisp.targetX,
       wisp.targetY,
       delta,
-      BALANCE.entity.wispSpeed,
+      BALANCE.entity.wispSpeed + this.getEntityUpgradeEffects().wispSpeedBonus,
       (fromX, fromY, toX, toY) =>
         isPointBlockedByWalls(fromX, fromY, toX, toY, walls)
     );
@@ -1816,7 +1851,7 @@ export class ExploreScene extends Phaser.Scene {
   private activateHauntedFurniture(): void {
     if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;
     const now = this.time.now;
-    if (this.entityDread < BALANCE.entity.hauntedFurnitureUnlockDread) return;
+    if (this.entityProgression.dreadEarned < BALANCE.entity.hauntedFurnitureUnlockDread) return;
     if (now < this.nextFurnitureReadyAt) return;
     if (this.hauntedFurnitureAttack && this.hauntedFurnitureAttack.expiresAt > now) return;
     if (this.entityInfluence < BALANCE.entity.hauntedFurnitureInfluenceCost) return;
@@ -1843,7 +1878,7 @@ export class ExploreScene extends Phaser.Scene {
     const lane = getHauntedFurnitureLane(
       furniture,
       noise,
-      BALANCE.entity.hauntedFurnitureLength,
+      BALANCE.entity.hauntedFurnitureLength + this.getEntityUpgradeEffects().hauntedFurnitureLengthBonus,
       BALANCE.entity.hauntedFurnitureLaneWidth
     );
     if (!lane) return;
@@ -2115,7 +2150,11 @@ export class ExploreScene extends Phaser.Scene {
       entityResources: {
         influence: this.entityInfluence,
         influenceCap: BALANCE.entity.influenceCap,
-        dread: this.entityDread,
+        dread: this.entityProgression.dread,
+        dreadEarned: this.entityProgression.dreadEarned,
+        lingeringEcho: this.entityProgression.upgrades.lingeringEcho,
+        wispHaste: this.entityProgression.upgrades.wispHaste,
+        hauntReach: this.entityProgression.upgrades.hauntReach,
         wispCooldownMsRemaining: Math.max(0, this.nextWispReadyAt - time),
         hauntedFurnitureCooldownMsRemaining: Math.max(0, this.nextFurnitureReadyAt - time)
       },
@@ -2606,7 +2645,7 @@ export class ExploreScene extends Phaser.Scene {
       y,
       intensity,
       createdAt: now,
-      expiresAt: now + 1800
+      expiresAt: this.getNoiseExpiryAt(now, 1800)
     });
   }
 
