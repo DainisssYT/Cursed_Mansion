@@ -1907,6 +1907,7 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(scene.includes("private activateEntityBarricade(): void"));
   assert.ok(scene.includes("private activateEntityRoomRearrange(): void"));
   assert.ok(scene.includes("findFarthestUnoccupiedRoomPair(occupied)"));
+  assert.ok(scene.includes("this.worldLayout.rooms[source]?.exitCount !== this.worldLayout.rooms[target]?.exitCount"));
   assert.ok(scene.includes("this.exploredRooms.delete(firstIndex)"));
   assert.ok(scene.includes("?? -1"));
   assert.ok(scene.includes("private updateDoorBarricades(time: number): void"));
