@@ -176,11 +176,13 @@ test("room rearrangement swaps templates, moves the locked-room rule, and preser
   const layout = generateWorldLayout(20261208, ROOMS, {
     columns, rows, roomWidth, roomHeight, doorWidth: 80, gateColumn: columns - 1
   });
-  const firstIndex = 0;
-  const secondIndex = layout.rooms.findIndex((room, index) =>
-    index !== firstIndex && room.exitCount === layout.rooms[firstIndex].exitCount
+  const firstIndex = layout.rooms.findIndex((room, index) =>
+    layout.rooms.some((other, otherIndex) => otherIndex > index && other.exitCount === room.exitCount)
   );
-  assert.ok(secondIndex >= 0, "seed has a second room with a compatible passage count");
+  const secondIndex = layout.rooms.findIndex((room, index) =>
+    index > firstIndex && room.exitCount === layout.rooms[firstIndex].exitCount
+  );
+  assert.ok(firstIndex >= 0 && secondIndex >= 0, "seed has two rooms with a compatible passage count");
   const first = { id: layout.rooms[firstIndex].id, name: layout.rooms[firstIndex].name, wing: layout.rooms[firstIndex].wing };
   const second = { id: layout.rooms[secondIndex].id, name: layout.rooms[secondIndex].name, wing: layout.rooms[secondIndex].wing };
   const firstPosition = { column: layout.rooms[firstIndex].column, row: layout.rooms[firstIndex].row };
@@ -226,11 +228,13 @@ test("room rearrangement keeps the gate open after key purchase", () => {
       door.locked = false;
     }
   }
-  const firstIndex = 0;
-  const secondIndex = layout.rooms.findIndex((room, index) =>
-    index !== firstIndex && room.exitCount === layout.rooms[firstIndex].exitCount
+  const firstIndex = layout.rooms.findIndex((room, index) =>
+    layout.rooms.some((other, otherIndex) => otherIndex > index && other.exitCount === room.exitCount)
   );
-  assert.ok(secondIndex >= 0);
+  const secondIndex = layout.rooms.findIndex((room, index) =>
+    index > firstIndex && room.exitCount === layout.rooms[firstIndex].exitCount
+  );
+  assert.ok(firstIndex >= 0 && secondIndex >= 0);
   assert.ok(swapGeneratedRooms(layout, firstIndex, secondIndex, true));
   assert.ok(layout.doors.filter((door) => door.kind === "gate").every((door) => door.open && !door.locked));
   assert.equal(getReachableRoomIndices(layout, () => true).length, ROOMS.length);
