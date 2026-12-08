@@ -1753,7 +1753,7 @@ export class ExploreScene extends Phaser.Scene {
       dropPoint.x, dropPoint.y,
       BALANCE.world.roomWidth, BALANCE.world.roomHeight,
       BALANCE.world.columns, BALANCE.world.rows
-    ) ?? item.room;
+    ) ?? -1;
     item.lightRevealed = true;
     item.sprite
       .setPosition(dropPoint.x, dropPoint.y + 22)
@@ -2976,7 +2976,7 @@ export class ExploreScene extends Phaser.Scene {
       dropPoint.x, dropPoint.y,
       BALANCE.world.roomWidth, BALANCE.world.roomHeight,
       BALANCE.world.columns, BALANCE.world.rows
-    ) ?? item.room;
+    ) ?? -1;
     item.lightRevealed = true;
     item.sprite
       // Render just below the Explorer's feet so the item is visible while
