@@ -202,7 +202,10 @@ test("room rearrangement swaps templates, moves the locked-room rule, and preser
   assert.equal(layout.rooms[firstIndex].unfamiliar, true);
   assert.equal(layout.rooms[secondIndex].unfamiliar, true);
   assert.equal(layout.doors.filter((door) => door.kind === "gate").every((door) => door.locked), true);
-  assert.equal(getReachableRoomIndices(layout, () => true).length, ROOMS.length);
+  const reachable = getReachableRoomIndices(layout, () => true);
+  assert.equal(reachable.length, ROOMS.length);
+  assert.ok(reachable.includes(3), "gallery relic location remains reachable after a swap");
+  assert.ok(reachable.includes(11), "chapel relic location remains reachable after a swap");
   assert.equal(swapGeneratedRooms(layout, firstIndex, firstIndex, false), null);
   assert.equal(swapGeneratedRooms(layout, -1, secondIndex, false), null);
 });

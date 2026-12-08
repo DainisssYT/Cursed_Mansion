@@ -293,7 +293,7 @@ export function swapGeneratedRooms(layout, firstIndex, secondIndex, gateUnlocked
 
   const first = layout.rooms[firstIndex];
   const second = layout.rooms[secondIndex];
-  const identityFields = ["id", "name", "type", "shape", "locked"];
+  const identityFields = ["id", "name", "wing", "type", "shape", "locked"];
   for (const field of identityFields) {
     const value = first[field];
     first[field] = second[field];
