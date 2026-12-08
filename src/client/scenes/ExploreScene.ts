@@ -1751,6 +1751,11 @@ export class ExploreScene extends Phaser.Scene {
 
     const dropPoint = getDropPosition(remote.sprite.x, remote.sprite.y);
     if (!dropLoot(item, remote.id, dropPoint.x, dropPoint.y)) return;
+    item.room = roomIndexAtPosition(
+      dropPoint.x, dropPoint.y,
+      BALANCE.world.roomWidth, BALANCE.world.roomHeight,
+      BALANCE.world.columns, BALANCE.world.rows
+    ) ?? item.room;
     item.lightRevealed = true;
     item.sprite
       .setPosition(dropPoint.x, dropPoint.y + 22)
@@ -1792,12 +1797,43 @@ export class ExploreScene extends Phaser.Scene {
 
     if (Number.isFinite(snapshot.teamMoney)) this.money = Math.max(0, Number(snapshot.teamMoney));
     if (snapshot.gateUnlocked === true && !this.gateUnlocked) this.applyGateUnlocked();
+    if (Array.isArray(snapshot.rooms)) {
+      let roomsChanged = false;
+      for (const rawRoom of snapshot.rooms as Array<Record<string, unknown>>) {
+        if (!Number.isInteger(rawRoom.index)) continue;
+        const index = Number(rawRoom.index);
+        const room = this.worldLayout.rooms[index];
+        if (!room || typeof rawRoom.id !== "string" || typeof rawRoom.name !== "string") continue;
+        const nextType = rawRoom.type === "corridor" || rawRoom.type === "t-junction" || rawRoom.type === "locked"
+          ? rawRoom.type : "normal";
+        const nextShape = rawRoom.shape === "corridor" || rawRoom.shape === "T"
+          ? rawRoom.shape : "rectangular";
+        const unfamiliar = rawRoom.unfamiliar === true;
+        if (room.id !== rawRoom.id || room.name !== rawRoom.name || room.type !== nextType ||
+          room.shape !== nextShape || room.unfamiliar !== unfamiliar || room.locked !== (rawRoom.locked === true)) {
+          room.id = rawRoom.id;
+          room.name = rawRoom.name;
+          room.type = nextType;
+          room.shape = nextShape;
+          room.locked = rawRoom.locked === true;
+          room.unfamiliar = unfamiliar;
+          if (typeof rawRoom.wing === "string") room.wing = rawRoom.wing;
+          this.applyRoomPresentation(index);
+          roomsChanged = true;
+        }
+      }
+      if (roomsChanged && this.mapOpen) this.refreshMap();
+    }
+
     if (Array.isArray(snapshot.doors)) {
       for (const rawDoor of snapshot.doors as Array<Record<string, unknown>>) {
         if (typeof rawDoor.id !== "string") continue;
         const part = this.doorParts.get(rawDoor.id);
         if (!part) continue;
         if (typeof rawDoor.locked === "boolean") part.definition.locked = rawDoor.locked;
+        if (rawDoor.kind === "normal" || rawDoor.kind === "gate" || rawDoor.kind === "locked-room") {
+          part.definition.kind = rawDoor.kind;
+        }
         if (Number.isFinite(rawDoor.barricadedUntil)) {
           const barricadeRemaining = Number(rawDoor.barricadedUntil) - Number(snapshot.serverTime ?? 0);
           part.definition.barricadedUntil = barricadeRemaining > 0
@@ -1818,6 +1854,7 @@ export class ExploreScene extends Phaser.Scene {
           part.sprite.setVisible(!rawDoor.open);
         }
       }
+      this.syncLayoutDoorSprites();
       if (this.mapOpen) this.refreshMap();
     }
     if (Array.isArray(snapshot.discoveredRooms)) {
@@ -2864,6 +2901,8 @@ export class ExploreScene extends Phaser.Scene {
     );
     if (index === null || this.exploredRooms.has(index)) return null;
 
+    const room = this.worldLayout.rooms[index];
+    if (room?.unfamiliar) room.unfamiliar = false;
     this.exploredRooms.add(index);
     if (this.mapOpen) this.refreshMap();
     return index;
@@ -2875,7 +2914,7 @@ export class ExploreScene extends Phaser.Scene {
     if (this.networkMode === "client") return;
     const index = this.discoverRoomAtPosition(this.player.x, this.player.y);
     if (index !== null) {
-      this.showMessage("Discovered: " + ROOMS[index].name, 1800);
+      this.showMessage("Discovered: " + this.worldLayout.rooms[index].name, 1800);
     }
   }
 
@@ -2935,6 +2974,11 @@ export class ExploreScene extends Phaser.Scene {
     // nearby walls, or the direction the flashlight is pointing.
     const dropPoint = getDropPosition(this.player.x, this.player.y);
     if (!dropLoot(item, this.networkRoom?.localPlayer.id, dropPoint.x, dropPoint.y)) return;
+    item.room = roomIndexAtPosition(
+      dropPoint.x, dropPoint.y,
+      BALANCE.world.roomWidth, BALANCE.world.roomHeight,
+      BALANCE.world.columns, BALANCE.world.rows
+    ) ?? item.room;
     item.lightRevealed = true;
     item.sprite
       // Render just below the Explorer's feet so the item is visible while
@@ -3138,8 +3182,20 @@ export class ExploreScene extends Phaser.Scene {
       this.mapGraphic.fillStyle(explored ? typeColor : 0x272730, 1);
       this.mapGraphic.fillRect(x, y, cellWidth, cellHeight);
       this.mapGraphic.strokeRect(x, y, cellWidth, cellHeight);
-      this.mapGraphic.fillStyle(explored ? 0xe3c48e : 0x67616a, 1);
-      this.mapGraphic.fillCircle(x + cellWidth / 2, y + cellHeight / 2, explored ? 3 : 2);
+      if (room.unfamiliar) {
+        const cx = x + cellWidth / 2;
+        const cy = y + cellHeight / 2;
+        this.mapGraphic.lineStyle(2, 0xf0cc8a, 1);
+        this.mapGraphic.lineBetween(cx - 4, cy - 5, cx + 2, cy - 5);
+        this.mapGraphic.lineBetween(cx + 2, cy - 5, cx + 4, cy - 1);
+        this.mapGraphic.lineBetween(cx + 4, cy - 1, cx, cy + 2);
+        this.mapGraphic.lineBetween(cx, cy + 2, cx, cy + 5);
+        this.mapGraphic.fillStyle(0xf0cc8a, 1);
+        this.mapGraphic.fillCircle(cx, cy + 8, 1.4);
+      } else {
+        this.mapGraphic.fillStyle(explored ? 0xe3c48e : 0x67616a, 1);
+        this.mapGraphic.fillCircle(x + cellWidth / 2, y + cellHeight / 2, explored ? 3 : 2);
+      }
     }
 
     // Each generated passage is marked separately. Closed doors remain visible
