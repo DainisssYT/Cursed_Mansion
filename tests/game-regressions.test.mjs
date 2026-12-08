@@ -1283,7 +1283,9 @@ test("Explorer snapshots include temporary Wisp markers but Entity snapshots nev
     sequence: 2,
     serverTime: 500,
     remainingMs: 100_000,
-    rooms: [],
+    rooms: [{ id: "gallery", name: "Gallery", column: 3, row: 0, type: "locked" }],
+    doors: [{ id: "door-2-3", from: 2, to: 3, orientation: "vertical", open: false, locked: true, barricadedUntil: 0, x: 1260, y: 150, width: 80 }],
+    worldSeed: 4022026,
     noiseDots: [],
     visibleThreats: [{
       id: "wisp-1", kind: "wisp", x: 300, y: 240,
@@ -1700,6 +1702,9 @@ test("Entity role snapshots expose only its own Dread progression and purchased 
     hauntedFurnitureCooldownMsRemaining: 5000,
     barricadeCooldownMsRemaining: 12_000
   });
+  assert.equal(entity.rooms[0].type, "locked");
+  assert.equal(entity.doors[0].locked, true);
+  assert.equal(entity.worldSeed, 4022026);
   assert.equal("players" in entity, false);
   assert.equal("visibleThreats" in entity, false);
   assert.equal("loot" in entity, false);
@@ -1763,6 +1768,8 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(entityScene.includes("upgradeLingeringEcho: Phaser.Input.Keyboard.KeyCodes.ONE"));
   assert.ok(entityScene.includes("upgradeInfluenceFlow: Phaser.Input.Keyboard.KeyCodes.FOUR"));
   assert.ok(entityScene.includes("upgradeDeeperReserves: Phaser.Input.Keyboard.KeyCodes.FIVE"));
+  assert.ok(entityScene.includes("B  ·  BARRICADE"));
+  assert.ok(entityScene.includes("barricadeCooldownMsRemaining"));
   assert.ok(entityScene.includes('key: "influenceFlow", label: "4  STRONGER INFLUENCE FLOW'));
   assert.ok(entityScene.includes('key: "deeperReserves", label: "5  DEEPER RESERVES'));
   assert.ok(entityScene.includes("private requestEntityUpgrade(key: EntityUpgradeKey): void"));
