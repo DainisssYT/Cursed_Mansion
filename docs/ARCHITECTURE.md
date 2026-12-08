@@ -92,4 +92,4 @@ The common snapshot may describe room and door layout, but the Entity snapshot m
 
 ## Host-authoritative room rearrangement
 
-The Entity's plan-aligned Rearrange Rooms action is requested as an edge-triggered input. The host alone selects a far-apart pair of currently unoccupied rooms, swaps their room templates and uncollected loot, updates the locked-room door set, clears their shared discovery state, and broadcasts the new room/door snapshot. Doorway geometry stays attached to its grid cell to preserve the connected graph. Explorer coordinates are used only by the host occupancy check and are never included in Entity snapshots.
+The Entity's plan-aligned Rearrange Rooms action is requested as an edge-triggered input. The host alone selects a far-apart pair of currently unoccupied rooms with matching exit counts, swaps their room templates and uncollected loot, updates the locked-room door set, clears their shared discovery state, and broadcasts the new room/door snapshot. Doorway geometry stays attached to its grid cell to preserve the connected graph. Explorer coordinates are used only by the host occupancy check and are never included in Entity snapshots.
