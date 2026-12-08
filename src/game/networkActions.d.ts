@@ -17,4 +17,5 @@ export function getPressedNetworkActions(
   buyInfluenceFlow: boolean;
   buyDeeperReserves: boolean;
   barricade: boolean;
+  rearrangeRooms: boolean;
 };

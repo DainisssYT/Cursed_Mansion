@@ -11,7 +11,7 @@ const INPUT_KEYS = Object.freeze([
   "up", "down", "left", "right", "sneak", "sprint", "interact", "drop",
   "flashlight", "map", "buy", "entityPulse",
   "revive", "bandage", "medkit", "buyBandage", "buyMedkit", "summonWisp", "hauntFurniture", "buyLingeringEcho", "buyWispHaste", "buyHauntReach",
-  "buyInfluenceFlow", "buyDeeperReserves", "barricade"
+  "buyInfluenceFlow", "buyDeeperReserves", "barricade", "rearrangeRooms"
 ]);
 
 export function normalizeRoomCode(value) {
@@ -135,7 +135,7 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
     sequence: Number.isSafeInteger(state.sequence) && state.sequence >= 0 ? state.sequence : 0,
     serverTime: Number.isFinite(state.serverTime) ? state.serverTime : 0,
     remainingMs: Number.isFinite(state.remainingMs) ? Math.max(0, state.remainingMs) : 0,
-    rooms: pickList(state.rooms, ["id", "name", "row", "column", "wing", "index", "type", "shape", "locked", "exitCount"]),
+    rooms: pickList(state.rooms, ["id", "name", "row", "column", "wing", "index", "type", "shape", "locked", "unfamiliar", "exitCount"]),
     doors: pickList(state.doors, ["id", "from", "to", "direction", "orientation", "kind", "open", "locked", "barricadedUntil", "x", "y", "width"]),
     worldSeed: Number.isSafeInteger(state.worldSeed) ? state.worldSeed >>> 0 : 0,
     noiseDots: pickList(state.noiseDots, ["id", "x", "y", "intensity", "expiresAt"])
@@ -164,7 +164,7 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
       "lingeringEcho", "wispHaste", "hauntReach",
       "influenceFlowLevel", "deeperReservesLevel",
       "wispCooldownMsRemaining", "hauntedFurnitureCooldownMsRemaining",
-      "barricadeCooldownMsRemaining"
+      "barricadeCooldownMsRemaining", "rearrangeRoomsCooldownMsRemaining"
     ]);
     snapshot.gameEnded = state.gameEnded === true;
   }

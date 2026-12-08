@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { ROOMS } from "../src/data/rooms.js";
-import { generateWorldLayout, getReachableRoomIndices, isValidRoomGrid, roomIndexAtPosition } from "../src/game/worldLayout.js";
+import { generateWorldLayout, getReachableRoomIndices, isValidRoomGrid, roomIndexAtPosition, swapGeneratedRooms } from "../src/game/worldLayout.js";
 import {
   buildVisibilityPolygon,
   castRayToWall,
@@ -169,6 +169,57 @@ test("seeded mansion layouts are deterministic and include connected room types"
     generateWorldLayout(7654321, ROOMS, config).doors.map((door) => door.id),
     layout.doors.map((door) => door.id)
   );
+});
+
+test("room rearrangement swaps templates, moves the locked-room rule, and preserves connected reachability", () => {
+  const layout = generateWorldLayout(20261208, ROOMS, {
+    columns, rows, roomWidth, roomHeight, doorWidth: 80, gateColumn: columns - 1
+  });
+  const firstIndex = 0;
+  const secondIndex = 5;
+  const first = { id: layout.rooms[firstIndex].id, name: layout.rooms[firstIndex].name };
+  const second = { id: layout.rooms[secondIndex].id, name: layout.rooms[secondIndex].name };
+  const firstPosition = { column: layout.rooms[firstIndex].column, row: layout.rooms[firstIndex].row };
+  const secondPosition = { column: layout.rooms[secondIndex].column, row: layout.rooms[secondIndex].row };
+  const result = swapGeneratedRooms(layout, firstIndex, secondIndex, false);
+  assert.ok(result);
+  assert.deepEqual(
+    { id: layout.rooms[firstIndex].id, name: layout.rooms[firstIndex].name },
+    second
+  );
+  assert.deepEqual(
+    { id: layout.rooms[secondIndex].id, name: layout.rooms[secondIndex].name },
+    first
+  );
+  assert.deepEqual(
+    { column: layout.rooms[firstIndex].column, row: layout.rooms[firstIndex].row },
+    firstPosition
+  );
+  assert.deepEqual(
+    { column: layout.rooms[secondIndex].column, row: layout.rooms[secondIndex].row },
+    secondPosition
+  );
+  assert.equal(layout.rooms[firstIndex].unfamiliar, true);
+  assert.equal(layout.rooms[secondIndex].unfamiliar, true);
+  assert.equal(layout.doors.filter((door) => door.kind === "gate").every((door) => door.locked), true);
+  assert.equal(getReachableRoomIndices(layout, () => true).length, ROOMS.length);
+  assert.equal(swapGeneratedRooms(layout, firstIndex, firstIndex, false), null);
+  assert.equal(swapGeneratedRooms(layout, -1, secondIndex, false), null);
+});
+
+test("room rearrangement keeps the gate open after key purchase", () => {
+  const layout = generateWorldLayout(303, ROOMS, {
+    columns, rows, roomWidth, roomHeight, doorWidth: 80, gateColumn: columns - 1
+  });
+  for (const door of layout.doors) {
+    if (door.kind === "gate") {
+      door.open = true;
+      door.locked = false;
+    }
+  }
+  assert.ok(swapGeneratedRooms(layout, 0, 5, true));
+  assert.ok(layout.doors.filter((door) => door.kind === "gate").every((door) => door.open && !door.locked));
+  assert.equal(getReachableRoomIndices(layout, (door) => door.open).length, ROOMS.length);
 });
 
 test("many seeds always leave both relic rooms reachable after required locks are unlocked", () => {
@@ -1727,7 +1778,8 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
     buyHauntReach: true,
     buyInfluenceFlow: true,
     buyDeeperReserves: false,
-    barricade: true
+    barricade: true,
+    rearrangeRooms: true
   });
   assert.equal(isValidInputMessage(input), true);
   assert.equal(input.keys.buyLingeringEcho, true);
@@ -1735,6 +1787,7 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.equal(input.keys.buyInfluenceFlow, true);
   assert.equal(input.keys.buyDeeperReserves, false);
   assert.equal(input.keys.barricade, true);
+  assert.equal(input.keys.rearrangeRooms, true);
   assert.equal(isValidInputMessage({ ...input, keys: { ...input.keys, arbitrary: true } }), false);
 
   const pressed = getPressedNetworkActions(input.keys, {});
@@ -1747,6 +1800,8 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(actions.includes('"barricade"'));
   assert.equal(getPressedNetworkActions({ barricade: true }, {}).barricade, true);
   assert.equal(getPressedNetworkActions({ barricade: true }, { barricade: true }).barricade, false);
+  assert.equal(getPressedNetworkActions({ rearrangeRooms: true }, {}).rearrangeRooms, true);
+  assert.equal(getPressedNetworkActions({ rearrangeRooms: true }, { rearrangeRooms: true }).rearrangeRooms, false);
   assert.ok(protocol.includes('"barricade"'));
   assert.ok(protocol.includes('"buyLingeringEcho"'));
   assert.ok(protocol.includes('"buyInfluenceFlow"'));

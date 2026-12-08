@@ -32,6 +32,7 @@ export interface InputKeys {
   buyInfluenceFlow?: boolean;
   buyDeeperReserves?: boolean;
   barricade?: boolean;
+  rearrangeRooms?: boolean;
 }
 
 export interface NetworkInputMessage {

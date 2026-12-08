@@ -222,6 +222,7 @@ export function generateWorldLayout(seed, roomDefinitions, config = {}) {
       type,
       shape: type === "t-junction" ? "T" : type === "corridor" ? "corridor" : "rectangular",
       locked: type === "locked",
+      unfamiliar: false,
       exitCount: degree[index]
     };
   });
@@ -273,6 +274,56 @@ export function generateWorldLayout(seed, roomDefinitions, config = {}) {
     doors,
     lockedRoomIndex
   };
+}
+
+/**
+ * Exchange the room identities and templates at two unoccupied grid cells.
+ * Door openings stay attached to the grid so the connected passage graph is
+ * preserved. The locked-room designation moves with its room; special doors
+ * are recalculated and remain locked until the host has purchased the gate key.
+ */
+export function swapGeneratedRooms(layout, firstIndex, secondIndex, gateUnlocked = false) {
+  if (!layout || !Array.isArray(layout.rooms) || !Array.isArray(layout.doors) ||
+    !Number.isInteger(firstIndex) || !Number.isInteger(secondIndex) ||
+    firstIndex < 0 || secondIndex < 0 ||
+    firstIndex >= layout.rooms.length || secondIndex >= layout.rooms.length ||
+    firstIndex === secondIndex) {
+    return null;
+  }
+
+  const first = layout.rooms[firstIndex];
+  const second = layout.rooms[secondIndex];
+  const identityFields = ["id", "name", "type", "shape", "locked"];
+  for (const field of identityFields) {
+    const value = first[field];
+    first[field] = second[field];
+    second[field] = value;
+  }
+
+  if (layout.lockedRoomIndex === firstIndex) layout.lockedRoomIndex = secondIndex;
+  else if (layout.lockedRoomIndex === secondIndex) layout.lockedRoomIndex = firstIndex;
+
+  first.unfamiliar = true;
+  second.unfamiliar = true;
+
+  for (const door of layout.doors) {
+    const from = layout.rooms[door.from];
+    const to = layout.rooms[door.to];
+    const isGate = from.column === layout.gateColumn - 1 && to.column === layout.gateColumn;
+    const isLockedRoom = door.from === layout.lockedRoomIndex || door.to === layout.lockedRoomIndex;
+    door.kind = isGate ? "gate" : isLockedRoom ? "locked-room" : "normal";
+    door.locked = !gateUnlocked && door.kind !== "normal";
+
+    if (door.kind === "gate" && gateUnlocked) {
+      door.open = true;
+      door.barricadedUntil = 0;
+    } else if (door.locked) {
+      door.open = false;
+      door.barricadedUntil = 0;
+    }
+  }
+
+  return { firstIndex, secondIndex, firstRoom: first, secondRoom: second };
 }
 
 export function getReachableRoomIndices(layout, canPassDoor = (door) => door.open === true) {

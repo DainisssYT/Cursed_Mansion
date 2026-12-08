@@ -19,15 +19,16 @@ export function isValidRoomGrid(
 export type MansionRoomType = "normal" | "corridor" | "t-junction" | "locked";
 
 export interface GeneratedRoom {
-  readonly id: string;
-  readonly name: string;
-  readonly wing: string;
+  id: string;
+  name: string;
+  wing: string;
   readonly column: number;
   readonly row: number;
   readonly index: number;
-  readonly type: MansionRoomType;
-  readonly shape: "rectangular" | "corridor" | "T";
-  readonly locked: boolean;
+  type: MansionRoomType;
+  shape: "rectangular" | "corridor" | "T";
+  locked: boolean;
+  unfamiliar: boolean;
   readonly exitCount: number;
 }
 
@@ -37,7 +38,7 @@ export interface LayoutDoorDefinition {
   readonly to: number;
   readonly direction: "east" | "south";
   readonly orientation: "vertical" | "horizontal";
-  readonly kind: "normal" | "gate" | "locked-room";
+  kind: "normal" | "gate" | "locked-room";
   open: boolean;
   locked: boolean;
   barricadedUntil: number;
@@ -57,7 +58,7 @@ export interface GeneratedWorldLayout {
   readonly entranceRoomIndex: number;
   rooms: GeneratedRoom[];
   doors: LayoutDoorDefinition[];
-  readonly lockedRoomIndex: number;
+  lockedRoomIndex: number;
 }
 
 export function generateWorldLayout(
@@ -72,6 +73,13 @@ export function generateWorldLayout(
     gateColumn?: number;
   }
 ): GeneratedWorldLayout;
+
+export function swapGeneratedRooms(
+  layout: GeneratedWorldLayout,
+  firstIndex: number,
+  secondIndex: number,
+  gateUnlocked?: boolean
+): { firstIndex: number; secondIndex: number; firstRoom: GeneratedRoom; secondRoom: GeneratedRoom } | null;
 
 export function getReachableRoomIndices(
   layout: GeneratedWorldLayout,
