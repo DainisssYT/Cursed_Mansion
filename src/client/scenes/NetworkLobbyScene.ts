@@ -36,6 +36,13 @@ export class NetworkLobbyScene extends Phaser.Scene {
 
   create(data: LobbySceneData = {}): void {
     this.mode = data.mode === "join" || data.mode === "join-entity" ? data.mode : "host";
+    if (this.mode === "host") {
+      // Phaser reuses scene instances between visits; choose a fresh default
+      // seed for every new lobby unless the host edits it below.
+      this.worldSeed = Math.floor(Math.random() * 0x1_0000_0000) >>> 0;
+      this.seedDigits = String(this.worldSeed);
+      this.seedEditing = false;
+    }
     this.lobbyClosed = false;
     const centerX = this.scale.width / 2;
     const centerY = this.scale.height / 2;
