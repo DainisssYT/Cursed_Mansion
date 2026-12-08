@@ -230,8 +230,15 @@ test("many seeds always leave both relic rooms reachable after required locks ar
   const config = { columns, rows, roomWidth, roomHeight, gateColumn: columns - 1 };
   for (let seed = 0; seed < 100; seed += 1) {
     const layout = generateWorldLayout(seed, ROOMS, config);
-    assert.ok(layout.rooms.some((room) => room.type === "t-junction" && room.exitCount === 3), "seed " + seed + " has a true T-junction");
-    assert.ok(layout.rooms.filter((room) => room.type === "corridor").every((room) => room.exitCount === 2), "seed " + seed + " has only two-exit corridors");
+    const junctionIndex = layout.rooms.findIndex((room) => room.type === "t-junction");
+    assert.ok(junctionIndex >= 0 && layout.rooms[junctionIndex].exitCount === 3, "seed " + seed + " has a true T-junction");
+    const junctionGeometry = getRoomPassageGeometry(layout, junctionIndex);
+    assert.equal(junctionGeometry.floorRects.length, 2, "seed " + seed + " T-junction has three joined floor arms");
+    assert.equal(junctionGeometry.wallRects.length, 7, "seed " + seed + " T-junction has correctly opened collision walls");
+    for (const room of layout.rooms.filter((entry) => entry.type === "corridor")) {
+      assert.equal(room.exitCount, 2, "seed " + seed + " corridors have exactly two exits");
+      assert.ok(getRoomPassageGeometry(layout, room.index).floorRects.length >= 1);
+    }
     const reachable = getReachableRoomIndices(layout, () => true);
     assert.ok(reachable.includes(3), "gallery relic room must be reachable for seed " + seed);
     assert.ok(reachable.includes(11), "chapel relic room must be reachable for seed " + seed);
