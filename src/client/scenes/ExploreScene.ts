@@ -338,7 +338,7 @@ export class ExploreScene extends Phaser.Scene {
     this.resetRunState();
     this.networkRoom = data.networkRoom ?? null;
     this.networkMode = data.networkMode ?? null;
-    const requestedSeed = this.networkRoom?.worldSeed ?? data.worldSeed ?? Math.floor(Math.random() * 0xffffffff);
+    const requestedSeed = this.networkRoom?.worldSeed ?? data.worldSeed ?? (Math.floor(Math.random() * 0x1_0000_0000) >>> 0);
     this.worldLayout = generateWorldLayout(requestedSeed, ROOMS, {
       columns: BALANCE.world.columns,
       rows: BALANCE.world.rows,
