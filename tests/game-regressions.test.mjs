@@ -1702,6 +1702,10 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(scene.includes("purchaseEntityUpgradeState(this.entityProgression, key, costs[key])"));
   assert.ok(entityScene.includes("U  ·  ENTITY UPGRADES"));
   assert.ok(entityScene.includes("upgradeLingeringEcho: Phaser.Input.Keyboard.KeyCodes.ONE"));
+  assert.ok(entityScene.includes("upgradeInfluenceFlow: Phaser.Input.Keyboard.KeyCodes.FOUR"));
+  assert.ok(entityScene.includes("upgradeDeeperReserves: Phaser.Input.Keyboard.KeyCodes.FIVE"));
+  assert.ok(entityScene.includes('key: "influenceFlow", label: "4  STRONGER INFLUENCE FLOW'));
+  assert.ok(entityScene.includes('key: "deeperReserves", label: "5  DEEPER RESERVES'));
   assert.ok(entityScene.includes("private requestEntityUpgrade(key: EntityUpgradeKey): void"));
   assert.ok(entityScene.includes("resources.dreadEarned"));
   assert.ok(entityScene.includes("buyInfluenceFlow"));
