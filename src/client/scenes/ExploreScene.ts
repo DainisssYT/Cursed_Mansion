@@ -803,6 +803,7 @@ export class ExploreScene extends Phaser.Scene {
       }
       for (let b = a + 1; b < available.length; b += 1) {
         const target = available[b];
+        if (this.worldLayout.rooms[source]?.exitCount !== this.worldLayout.rooms[target]?.exitCount) continue;
         const distance = distances.get(target) ?? -1;
         if (distance > bestDistance) {
           bestDistance = distance;

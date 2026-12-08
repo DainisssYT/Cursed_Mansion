@@ -404,6 +404,9 @@ export function swapGeneratedRooms(layout, firstIndex, secondIndex, gateUnlocked
 
   const first = layout.rooms[firstIndex];
   const second = layout.rooms[secondIndex];
+  // Room templates can only trade places with cells that have the same
+  // number of passage exits, otherwise a T-junction could become a corridor.
+  if (first.exitCount !== second.exitCount) return null;
   const identityFields = ["id", "name", "wing", "type", "shape", "locked"];
   for (const field of identityFields) {
     const value = first[field];
