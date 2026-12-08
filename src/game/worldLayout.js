@@ -376,10 +376,14 @@ export function getRoomPassageGeometry(layout, roomIndex, options = {}) {
     }
   };
 
-  addVerticalBoundary(centerX - halfLane, west);
-  addVerticalBoundary(centerX + halfLane, east);
-  addHorizontalBoundary(centerY - halfLane, north);
-  addHorizontalBoundary(centerY + halfLane, south);
+  if (north || south) {
+    addVerticalBoundary(centerX - halfLane, west);
+    addVerticalBoundary(centerX + halfLane, east);
+  }
+  if (west || east) {
+    addHorizontalBoundary(centerY - halfLane, north);
+    addHorizontalBoundary(centerY + halfLane, south);
+  }
 
   return { connectedSides: [...connectedSides], floorRects, wallRects };
 }
