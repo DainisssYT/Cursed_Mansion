@@ -697,65 +697,66 @@ export class ExploreScene extends Phaser.Scene {
     const carpet = this.add.graphics().setDepth(2);
     carpet.fillStyle(room.type === "corridor" ? 0x514238 : 0x5a493b, 0.82);
 
-    if (connectedSides.has("north") || connectedSides.has("south")) {
-      carpet.fillRoundedRect(centerX - halfLane, y + wall, laneWidth, roomH - wall * 2, 6);
-    }
-    if (connectedSides.has("west")) {
-      carpet.fillRoundedRect(x + wall, centerY - halfLane, centerX - halfLane - (x + wall), laneWidth, 6);
-    }
-    if (connectedSides.has("east")) {
-      carpet.fillRoundedRect(centerX + halfLane, centerY - halfLane,
-        x + roomW - wall - (centerX + halfLane), laneWidth, 6);
-    }
-    parts.push(carpet);
-
     const north = connectedSides.has("north");
     const south = connectedSides.has("south");
     const west = connectedSides.has("west");
     const east = connectedSides.has("east");
 
+    const verticalStart = north ? y + wall : centerY - halfLane;
+    const verticalEnd = south ? y + roomH - wall : centerY + halfLane;
     if (north || south) {
-      const startY = north ? y + wall : centerY + halfLane;
-      const endY = south ? y + roomH - wall : centerY - halfLane;
-      const addVerticalSide = (dividerX: number, branchOpensHere: boolean): void => {
-        if (branchOpensHere) {
-          const upperHeight = Math.max(0, centerY - halfLane - startY);
-          const lowerHeight = Math.max(0, endY - (centerY + halfLane));
-          if (upperHeight > 0) {
-            this.createRoomDivider(roomIndex, dividerX, startY + upperHeight / 2, wall, upperHeight);
-          }
-          if (lowerHeight > 0) {
-            this.createRoomDivider(roomIndex, dividerX, centerY + halfLane + lowerHeight / 2, wall, lowerHeight);
-          }
-        } else {
-          const height = Math.max(0, endY - startY);
-          if (height > 0) this.createRoomDivider(roomIndex, dividerX, startY + height / 2, wall, height);
-        }
-      };
-      addVerticalSide(centerX - halfLane, west);
-      addVerticalSide(centerX + halfLane, east);
+      carpet.fillRoundedRect(centerX - halfLane, verticalStart,
+        laneWidth, verticalEnd - verticalStart, 6);
     }
+    const horizontalStart = west ? x + wall : centerX - halfLane;
+    const horizontalEnd = east ? x + roomW - wall : centerX + halfLane;
     if (west || east) {
-      const startX = west ? x + wall : centerX + halfLane;
-      const endX = east ? x + roomW - wall : centerX - halfLane;
-      const addHorizontalSide = (dividerY: number, branchOpensHere: boolean): void => {
-        if (branchOpensHere) {
-          const leftWidth = Math.max(0, centerX - halfLane - startX);
-          const rightWidth = Math.max(0, endX - (centerX + halfLane));
-          if (leftWidth > 0) {
-            this.createRoomDivider(roomIndex, startX + leftWidth / 2, dividerY, leftWidth, wall);
-          }
-          if (rightWidth > 0) {
-            this.createRoomDivider(roomIndex, centerX + halfLane + rightWidth / 2, dividerY, rightWidth, wall);
-          }
-        } else {
-          const width = Math.max(0, endX - startX);
-          if (width > 0) this.createRoomDivider(roomIndex, startX + width / 2, dividerY, width, wall);
-        }
-      };
-      addHorizontalSide(centerY - halfLane, north);
-      addHorizontalSide(centerY + halfLane, south);
+      carpet.fillRoundedRect(horizontalStart, centerY - halfLane,
+        horizontalEnd - horizontalStart, laneWidth, 6);
     }
+    parts.push(carpet);
+
+    // Every side of the central passage gets a collision wall. A wall is
+    // split only where a generated door opens into the matching branch.
+    const addVerticalBoundary = (dividerX: number, opensToSide: boolean): void => {
+      const startY = y + wall;
+      const endY = y + roomH - wall;
+      if (opensToSide) {
+        const upperHeight = Math.max(0, centerY - halfLane - startY);
+        const lowerHeight = Math.max(0, endY - (centerY + halfLane));
+        if (upperHeight > 0) {
+          this.createRoomDivider(roomIndex, dividerX, startY + upperHeight / 2, wall, upperHeight);
+        }
+        if (lowerHeight > 0) {
+          this.createRoomDivider(roomIndex, dividerX, centerY + halfLane + lowerHeight / 2, wall, lowerHeight);
+        }
+      } else {
+        const height = Math.max(0, endY - startY);
+        if (height > 0) this.createRoomDivider(roomIndex, dividerX, startY + height / 2, wall, height);
+      }
+    };
+    addVerticalBoundary(centerX - halfLane, west);
+    addVerticalBoundary(centerX + halfLane, east);
+
+    const addHorizontalBoundary = (dividerY: number, opensToSide: boolean): void => {
+      const startX = x + wall;
+      const endX = x + roomW - wall;
+      if (opensToSide) {
+        const leftWidth = Math.max(0, centerX - halfLane - startX);
+        const rightWidth = Math.max(0, endX - (centerX + halfLane));
+        if (leftWidth > 0) {
+          this.createRoomDivider(roomIndex, startX + leftWidth / 2, dividerY, leftWidth, wall);
+        }
+        if (rightWidth > 0) {
+          this.createRoomDivider(roomIndex, centerX + halfLane + rightWidth / 2, dividerY, rightWidth, wall);
+        }
+      } else {
+        const width = Math.max(0, endX - startX);
+        if (width > 0) this.createRoomDivider(roomIndex, startX + width / 2, dividerY, width, wall);
+      }
+    };
+    addHorizontalBoundary(centerY - halfLane, north);
+    addHorizontalBoundary(centerY + halfLane, south);
   }
 
   private createRoomDivider(
