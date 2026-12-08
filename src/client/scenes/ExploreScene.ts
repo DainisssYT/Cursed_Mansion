@@ -1,5 +1,10 @@
 import Phaser from "phaser";
 import { BALANCE, LOOT, ROOMS, type LootDefinition } from "../../data/gameData";
+import {
+  generateWorldLayout,
+  type GeneratedWorldLayout,
+  type LayoutDoorDefinition
+} from "../../game/worldLayout.js";
 import { roomIndexAtPosition } from "../../game/worldLayout.js";
 import {
   buildVisibilityPolygon as buildOccludedVisibilityPolygon,
@@ -125,12 +130,20 @@ interface NetworkRemotePlayer {
 interface ExploreSceneData {
   networkRoom?: PeerRoom;
   networkMode?: "host" | "client";
+  worldSeed?: number;
+}
+
+interface LayoutDoorPart {
+  definition: LayoutDoorDefinition;
+  sprite: Phaser.GameObjects.Rectangle;
 }
 
 export class ExploreScene extends Phaser.Scene {
   private player!: Phaser.Physics.Arcade.Sprite;
   private walls!: Phaser.Physics.Arcade.StaticGroup;
   private gateParts: Phaser.GameObjects.Rectangle[] = [];
+  private doorParts = new Map<string, LayoutDoorPart>();
+  private worldLayout!: GeneratedWorldLayout;
   private loot: LootObject[] = [];
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private hud!: Phaser.GameObjects.Text;
@@ -249,6 +262,7 @@ export class ExploreScene extends Phaser.Scene {
 
   private resetRunState(): void {
     this.gateParts = [];
+    this.doorParts.clear();
     this.loot = [];
     this.flashlightVisibilityPolygon = [];
     this.nextFogRefreshAt = 0;
@@ -306,6 +320,15 @@ export class ExploreScene extends Phaser.Scene {
     this.resetRunState();
     this.networkRoom = data.networkRoom ?? null;
     this.networkMode = data.networkMode ?? null;
+    const requestedSeed = this.networkRoom?.worldSeed ?? data.worldSeed ?? Math.floor(Math.random() * 0xffffffff);
+    this.worldLayout = generateWorldLayout(requestedSeed, ROOMS, {
+      columns: BALANCE.world.columns,
+      rows: BALANCE.world.rows,
+      roomWidth: BALANCE.world.roomWidth,
+      roomHeight: BALANCE.world.roomHeight,
+      doorWidth: BALANCE.world.doorWidth,
+      gateColumn: BALANCE.world.columns - 1
+    });
     this.physics.world.setBounds(0, 0, this.worldWidth, this.worldHeight);
     this.walls = this.physics.add.staticGroup();
     this.drawEnvironment();
@@ -491,7 +514,7 @@ export class ExploreScene extends Phaser.Scene {
       0x111217
     ).setDepth(-10);
 
-    ROOMS.forEach((room, index) => {
+    this.worldLayout.rooms.forEach((room, index) => {
       const x = room.column * roomW;
       const y = room.row * roomH;
       this.add.rectangle(
@@ -499,7 +522,10 @@ export class ExploreScene extends Phaser.Scene {
         y + roomH / 2,
         roomW - wall,
         roomH - wall,
-        index % 2 === 0 ? 0x38302b : 0x342d2a
+        room.type === "corridor" ? 0x302a29 :
+          room.type === "t-junction" ? 0x42372f :
+            room.type === "locked" ? 0x302b35 :
+              index % 2 === 0 ? 0x38302b : 0x342d2a
       ).setDepth(0);
 
       for (let plank = 0; plank < 10; plank += 1) {
@@ -509,14 +535,24 @@ export class ExploreScene extends Phaser.Scene {
           .setDepth(1);
       }
 
-      this.add.rectangle(
-        x + roomW / 2,
-        y + roomH / 2 + 5,
-        142,
-        92,
-        index % 2 === 0 ? 0x524038 : 0x4a3c35,
-        0.84
-      ).setStrokeStyle(3, 0x9a7956, 0.45).setDepth(2);
+      if (room.type === "corridor") {
+        this.add.rectangle(x + roomW / 2, y + roomH / 2, roomW - 90, 54, 0x514238, 0.72)
+          .setStrokeStyle(2, 0x8e7155, 0.5).setDepth(2);
+      } else if (room.type === "t-junction") {
+        const path = this.add.graphics().setDepth(2);
+        path.fillStyle(0x5a493b, 0.78);
+        path.fillRoundedRect(x + roomW / 2 - 25, y + 72, 50, roomH - 105, 8);
+        path.fillRoundedRect(x + 62, y + 72, roomW - 124, 48, 8);
+      } else {
+        this.add.rectangle(
+          x + roomW / 2,
+          y + roomH / 2 + 5,
+          142,
+          92,
+          room.type === "locked" ? 0x3e3440 : index % 2 === 0 ? 0x524038 : 0x4a3c35,
+          0.84
+        ).setStrokeStyle(3, room.type === "locked" ? 0xa44646 : 0x9a7956, 0.55).setDepth(2);
+      }
 
       this.addReadableText(x + 32, y + 28, room.name.toUpperCase(), {
         fontFamily: "Georgia, serif",
@@ -540,81 +576,42 @@ export class ExploreScene extends Phaser.Scene {
       wall
     );
 
-    // Vertical partitions between columns. The final partition is the iron
-    // gate that separates the three-room sealed wing from the front wing.
+    // Only generated graph edges receive doorways. Every other cell boundary
+    // is a solid wall, so the floor plan changes when the seed changes.
+    const doorByPair = new Map(
+      this.worldLayout.doors.map((door) => [door.from + "-" + door.to, door])
+    );
     for (let row = 0; row < BALANCE.world.rows; row += 1) {
       const roomY = row * roomH;
       for (let boundaryColumn = 1; boundaryColumn < BALANCE.world.columns; boundaryColumn += 1) {
         const boundaryX = boundaryColumn * roomW;
-        this.addWall(boundaryX, roomY, wall, (roomH - door) / 2);
-        this.addWall(
-          boundaryX,
-          roomY + (roomH + door) / 2,
-          wall,
-          (roomH - door) / 2
-        );
-
-        if (boundaryColumn === BALANCE.world.columns - 1) {
-          const gateY = roomY + (roomH - door) / 2;
-          const gate = this.add.rectangle(
-            boundaryX + wall / 2,
-            gateY + door / 2,
-            wall,
-            door,
-            0x765d43
-          ).setStrokeStyle(3, 0xc0a276).setDepth(5);
-          this.physics.add.existing(gate, true);
-          this.walls.add(gate);
-          this.gateParts.push(gate);
-          this.add.rectangle(boundaryX + wall / 2, gateY + 8, wall + 8, 8, 0xc4a16d).setDepth(6);
-          this.add.rectangle(
-            boundaryX + wall / 2,
-            gateY + door - 8,
-            wall + 8,
-            8,
-            0xc4a16d
-          ).setDepth(6);
+        const from = row * BALANCE.world.columns + boundaryColumn - 1;
+        const to = from + 1;
+        const door = doorByPair.get(from + "-" + to);
+        if (!door) {
+          this.addWall(boundaryX, roomY, wall, roomH);
+          continue;
         }
+        this.addWall(boundaryX, roomY, wall, (roomH - door) / 2);
+        this.addWall(boundaryX, roomY + (roomH + door) / 2, wall, (roomH - door) / 2);
+        this.createLayoutDoor(door, boundaryX + wall / 2, roomY + roomH / 2, wall, door);
       }
     }
 
-    // Horizontal partitions between rows, with a doorway in every room.
     for (let boundaryRow = 1; boundaryRow < BALANCE.world.rows; boundaryRow += 1) {
       const boundaryY = boundaryRow * roomH;
       for (let column = 0; column < BALANCE.world.columns; column += 1) {
+        const from = (boundaryRow - 1) * BALANCE.world.columns + column;
+        const to = boundaryRow * BALANCE.world.columns + column;
+        const door = doorByPair.get(from + "-" + to);
+        if (!door) {
+          this.addWall(column * roomW, boundaryY, roomW, wall);
+          continue;
+        }
         const roomX = column * roomW;
         this.addWall(roomX, boundaryY, (roomW - door) / 2, wall);
-        this.addWall(
-          roomX + (roomW + door) / 2,
-          boundaryY,
-          (roomW - door) / 2,
-          wall
-        );
-      }
-    }
-
-    const doorGraphics = this.add.graphics().setDepth(7);
-    doorGraphics.lineStyle(4, 0x947451, 0.9);
-    for (let row = 0; row < BALANCE.world.rows; row += 1) {
-      const y = row * roomH + roomH / 2;
-      for (let boundaryColumn = 1; boundaryColumn < BALANCE.world.columns; boundaryColumn += 1) {
-        doorGraphics.strokeRect(
-          boundaryColumn * roomW - wall / 2,
-          y - door / 2,
-          wall,
-          door
-        );
-      }
-    }
-    for (let boundaryRow = 1; boundaryRow < BALANCE.world.rows; boundaryRow += 1) {
-      const y = boundaryRow * roomH;
-      for (let column = 0; column < BALANCE.world.columns; column += 1) {
-        doorGraphics.strokeRect(
-          column * roomW + (roomW - door) / 2,
-          y - wall / 2,
-          door,
-          wall
-        );
+        this.addWall(roomX + (roomW + door) / 2, boundaryY, (roomW - door) / 2, wall);
+        this.createLayoutDoor(door, roomX + roomW / 2, boundaryY + wall / 2, door, wall);
       }
     }
 
@@ -667,6 +664,69 @@ export class ExploreScene extends Phaser.Scene {
     this.add.rectangle(tableX, tableY, 70, 38, 0x5c4331).setStrokeStyle(3, 0x9c7951).setDepth(5);
     this.add.rectangle(tableX, tableY + 21, 8, 13, 0x33271f).setDepth(4);
     this.add.rectangle(tableX - 28, tableY + 21, 8, 13, 0x33271f).setDepth(4);
+  }
+
+  private createLayoutDoor(
+    definition: LayoutDoorDefinition,
+    x: number,
+    y: number,
+    width: number,
+    height: number
+  ): void {
+    const color = definition.kind === "gate" ? 0x765040 :
+      definition.kind === "locked-room" ? 0x68434a : 0x705942;
+    const sprite = this.add.rectangle(x, y, width, height, color)
+      .setStrokeStyle(3, definition.kind === "normal" ? 0xc2a274 : 0xe0a26d)
+      .setDepth(7);
+    this.physics.add.existing(sprite, true);
+    this.walls.add(sprite);
+    this.doorParts.set(definition.id, { definition, sprite });
+    if (definition.kind === "gate") this.gateParts.push(sprite);
+    this.add.rectangle(x, y, Math.max(width, 10), Math.max(height, 10), 0x1e1a1b, 0.25).setDepth(6);
+  }
+
+  private nearestClosedDoor(x: number, y: number, maxDistance = 92): LayoutDoorPart | null {
+    let nearest: LayoutDoorPart | null = null;
+    let nearestDistance = maxDistance;
+    for (const part of this.doorParts.values()) {
+      if (part.definition.open) continue;
+      const distance = Phaser.Math.Distance.Between(x, y, part.sprite.x, part.sprite.y);
+      if (distance < nearestDistance) {
+        nearest = part;
+        nearestDistance = distance;
+      }
+    }
+    return nearest;
+  }
+
+  private openLayoutDoor(part: LayoutDoorPart): boolean {
+    const door = part.definition;
+    if (door.open) return false;
+    if (door.locked) {
+      this.showMessage("This door is locked. Buy a gate key at the van.", 1900);
+      return false;
+    }
+    door.open = true;
+    const body = part.sprite.body as Phaser.Physics.Arcade.StaticBody | undefined;
+    if (body) body.enable = false;
+    part.sprite.setVisible(false);
+    this.sound.play("doorOpen", { volume: 0.35 });
+    this.emitNoiseAt(part.sprite.x, part.sprite.y, 1.5);
+    this.refreshMap();
+    return true;
+  }
+
+  private tryOpenNearbyDoor(x: number, y: number, playerName = "You"): boolean {
+    const door = this.nearestClosedDoor(x, y);
+    if (!door) return false;
+    if (door.definition.locked) {
+      this.showMessage(playerName + ": this door is locked. Buy a gate key at the van.", 1900);
+      return true;
+    }
+    if (this.openLayoutDoor(door)) {
+      if (playerName !== "You") this.showMessage(playerName + " opened a door.", 1200);
+    }
+    return true;
   }
 
   private addWall(x: number, y: number, width: number, height: number): void {
@@ -1472,6 +1532,7 @@ export class ExploreScene extends Phaser.Scene {
       this.depositRemoteCarried(remote);
       return;
     }
+    if (this.tryOpenNearbyDoor(x, y, remote.displayName)) return;
     if (carried) {
       this.showMessage(remote.displayName + " is carrying an item. They need the van.", 1200);
       return;
@@ -1533,6 +1594,21 @@ export class ExploreScene extends Phaser.Scene {
 
     if (Number.isFinite(snapshot.teamMoney)) this.money = Math.max(0, Number(snapshot.teamMoney));
     if (snapshot.gateUnlocked === true && !this.gateUnlocked) this.applyGateUnlocked();
+    if (Array.isArray(snapshot.doors)) {
+      for (const rawDoor of snapshot.doors as Array<Record<string, unknown>>) {
+        if (typeof rawDoor.id !== "string") continue;
+        const part = this.doorParts.get(rawDoor.id);
+        if (!part) continue;
+        if (typeof rawDoor.locked === "boolean") part.definition.locked = rawDoor.locked;
+        if (typeof rawDoor.open === "boolean") {
+          part.definition.open = rawDoor.open;
+          const body = part.sprite.body as Phaser.Physics.Arcade.StaticBody | undefined;
+          if (body) body.enable = !rawDoor.open;
+          part.sprite.setVisible(!rawDoor.open);
+        }
+      }
+      if (this.mapOpen) this.refreshMap();
+    }
     if (Array.isArray(snapshot.discoveredRooms)) {
       this.exploredRooms = new Set(
         snapshot.discoveredRooms.filter((id): id is number =>
@@ -2170,7 +2246,9 @@ export class ExploreScene extends Phaser.Scene {
       sequence: ++this.networkSnapshotSequence,
       serverTime: time,
       remainingMs: this.remainingMs,
-      rooms: ROOMS,
+      worldSeed: this.worldLayout.seed,
+      rooms: this.worldLayout.rooms,
+      doors: this.worldLayout.doors,
       players,
       noiseDots: this.noiseEvents.map((event, index) => ({
         id: "noise-" + index,
@@ -2552,6 +2630,8 @@ export class ExploreScene extends Phaser.Scene {
       return;
     }
 
+    if (this.tryOpenNearbyDoor(this.player.x, this.player.y)) return;
+
     // Check nearby dropped loot before falling back to van information. This
     // also lets players pick up an item they dropped directly at the van.
     const item = this.nearestLoot();
@@ -2644,11 +2724,20 @@ export class ExploreScene extends Phaser.Scene {
 
   private applyGateUnlocked(): void {
     this.gateUnlocked = true;
-    this.gateParts.forEach((part) => {
-      const body = part.body as Phaser.Physics.Arcade.StaticBody;
-      body.enable = false;
-      part.setVisible(false);
-    });
+    for (const part of this.doorParts.values()) {
+      if (part.definition.kind === "locked-room") {
+        part.definition.locked = false;
+        continue;
+      }
+      if (part.definition.kind === "gate") {
+        part.definition.locked = false;
+        part.definition.open = true;
+        const body = part.sprite.body as Phaser.Physics.Arcade.StaticBody | undefined;
+        if (body) body.enable = false;
+        part.sprite.setVisible(false);
+      }
+    }
+    this.refreshMap();
   }
 
   private isAtVanPosition(x: number, y: number): boolean {
@@ -2754,22 +2843,41 @@ export class ExploreScene extends Phaser.Scene {
     this.mapGraphic.fillRoundedRect(startX - 10, startY - 10, boardWidth + 20, boardHeight + 40, 8);
     this.mapGraphic.lineStyle(1, 0x9f8968, 0.7);
 
-    for (let index = 0; index < ROOMS.length; index += 1) {
-      const room = ROOMS[index];
+    for (let index = 0; index < this.worldLayout.rooms.length; index += 1) {
+      const room = this.worldLayout.rooms[index];
       const x = startX + room.column * (cellWidth + gutter);
       const y = startY + room.row * (cellHeight + gutter);
       const explored = this.exploredRooms.has(index);
-      this.mapGraphic.fillStyle(explored ? 0x6b5945 : 0x272730, 1);
+      const typeColor = room.type === "corridor" ? 0x514a48 :
+        room.type === "t-junction" ? 0x66513d :
+          room.type === "locked" ? 0x633f49 : 0x6b5945;
+      this.mapGraphic.fillStyle(explored ? typeColor : 0x272730, 1);
       this.mapGraphic.fillRect(x, y, cellWidth, cellHeight);
       this.mapGraphic.strokeRect(x, y, cellWidth, cellHeight);
       this.mapGraphic.fillStyle(explored ? 0xe3c48e : 0x67616a, 1);
       this.mapGraphic.fillCircle(x + cellWidth / 2, y + cellHeight / 2, explored ? 3 : 2);
     }
 
-    // The gate is shown as a divider between the front rooms and the sealed wing.
-    const gateX = startX + ((columns - 1) / columns) * boardWidth;
-    this.mapGraphic.fillStyle(this.gateUnlocked ? 0x6d9d70 : 0xa44646, 1);
-    this.mapGraphic.fillRect(gateX - 2, startY, 4, boardHeight);
+    // Each generated passage is marked separately. Closed doors remain visible
+    // on the shared map, so Explorers can plan which branches to open.
+    for (const door of this.worldLayout.doors) {
+      const first = this.worldLayout.rooms[door.from];
+      const second = this.worldLayout.rooms[door.to];
+      const firstX = startX + (first.column + 0.5) * (cellWidth + gutter) - gutter / 2;
+      const firstY = startY + (first.row + 0.5) * (cellHeight + gutter) - gutter / 2;
+      const secondX = startX + (second.column + 0.5) * (cellWidth + gutter) - gutter / 2;
+      const secondY = startY + (second.row + 0.5) * (cellHeight + gutter) - gutter / 2;
+      const x = (firstX + secondX) / 2;
+      const y = (firstY + secondY) / 2;
+      this.mapGraphic.fillStyle(
+        door.locked ? 0xa44646 : door.open ? 0x6d9d70 : 0xd1ae73,
+        1
+      );
+      this.mapGraphic.fillRect(x - (door.orientation === "vertical" ? 2 : 5),
+        y - (door.orientation === "horizontal" ? 2 : 5),
+        door.orientation === "vertical" ? 4 : 10,
+        door.orientation === "horizontal" ? 4 : 10);
+    }
 
     const vanMapX = startX + (this.vanX / this.worldWidth) * boardWidth;
     this.mapGraphic.fillStyle(0xc39a5d, 1);
