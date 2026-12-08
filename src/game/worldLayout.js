@@ -164,12 +164,27 @@ export function generateWorldLayout(seed, roomDefinitions, config = {}) {
     degree[edge.to] += 1;
   }
 
-  // Guarantee a three-way junction even for seeds whose spanning tree is a
-  // simple chain. This is a property of the map, not a room-name special case.
-  if (!degree.some((value, index) => value >= 3 && roomDefinitions[index].column !== gateColumn)) {
+  // The special locked room is placed before choosing the T-junction so
+  // the two room roles cannot collide.
+  const lockedCandidates = roomDefinitions
+    .map((room, index) => ({ room, index }))
+    .filter(({ room }) =>
+      room.column === Math.max(1, gateColumn - 2) && room.row !== rows - 1
+    );
+  const lockedRoomIndex = lockedCandidates.length
+    ? lockedCandidates[Math.floor(random() * lockedCandidates.length)].index
+    : -1;
+
+  // A T-junction is exactly three connected exits, not a four-way crossing.
+  // Add a loop when necessary to guarantee one while keeping it out of the
+  // sealed wing and the special locked room.
+  if (!degree.some((value, index) =>
+    value === 3 && index !== lockedRoomIndex && roomDefinitions[index].column !== gateColumn
+  )) {
     const junctionEdge = shuffled(possibleEdges, random).find((edge) =>
       !chosen.has(edgeKey(edge.from, edge.to)) &&
-      (degree[edge.from] >= 2 || degree[edge.to] >= 2) &&
+      (degree[edge.from] === 2 || degree[edge.to] === 2) &&
+      edge.from !== lockedRoomIndex && edge.to !== lockedRoomIndex &&
       roomDefinitions[edge.from].column !== gateColumn &&
       roomDefinitions[edge.to].column !== gateColumn
     );
@@ -180,19 +195,9 @@ export function generateWorldLayout(seed, roomDefinitions, config = {}) {
     }
   }
 
-  // A locked room is placed before the sealed wing. This keeps it distinct
-  // from the wing gate and guarantees both special locks can be represented.
-  const lockedCandidates = roomDefinitions
-    .map((room, index) => ({ room, index }))
-    .filter(({ room }) =>
-      room.column === Math.max(1, gateColumn - 2) && room.row !== rows - 1
-    );
-  const lockedRoomIndex = lockedCandidates.length
-    ? lockedCandidates[Math.floor(random() * lockedCandidates.length)].index
-    : -1;
   const junctionCandidates = roomDefinitions
     .map((room, index) => ({ room, index }))
-    .filter(({ index, room }) => degree[index] >= 3 && index !== lockedRoomIndex && room.column !== gateColumn);
+    .filter(({ index, room }) => degree[index] === 3 && index !== lockedRoomIndex && room.column !== gateColumn);
   const junctionRoomIndex = junctionCandidates.length
     ? junctionCandidates[Math.floor(random() * junctionCandidates.length)].index
     : -1;
@@ -200,7 +205,7 @@ export function generateWorldLayout(seed, roomDefinitions, config = {}) {
     roomDefinitions
       .map((room, index) => ({ room, index }))
       .filter(({ index, room }) =>
-        degree[index] >= 2 && index !== 0 &&
+        degree[index] === 2 && index !== 0 &&
         index !== lockedRoomIndex && index !== junctionRoomIndex &&
         room.column !== gateColumn
       ),
