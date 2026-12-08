@@ -396,7 +396,7 @@ test("network join and input messages are versioned and contain requests, not au
     sneak: false, sprint: true, interact: false, drop: true,
     flashlight: false, map: false, buy: false, entityPulse: false, summonWisp: false,
     hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
-    buyInfluenceFlow: false, buyDeeperReserves: false,
+    buyInfluenceFlow: false, buyDeeperReserves: false, barricade: false,
     revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false
   });
   assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
@@ -652,7 +652,7 @@ test("network action keys are transmitted and rising edges only trigger each act
   assert.deepEqual(first, {
     interact: true, drop: true, buy: false, entityPulse: false, summonWisp: false,
     hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
-    buyInfluenceFlow: false, buyDeeperReserves: false,
+    buyInfluenceFlow: false, buyDeeperReserves: false, barricade: false,
     medkit: false, buyBandage: false, buyMedkit: false
   });
   const held = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {
@@ -1668,7 +1668,9 @@ test("Entity role snapshots expose only its own Dread progression and purchased 
     sequence: 10,
     serverTime: 5000,
     remainingMs: 100_000,
-    rooms: [],
+    rooms: [{ id: "gallery", name: "Gallery", row: 0, column: 3, wing: "Sealed Wing", type: "locked" }],
+    doors: [{ id: "door-2-3", from: 2, to: 3, orientation: "vertical", open: false, locked: true, barricadedUntil: 0, x: 1260, y: 150, width: 80 }],
+    worldSeed: 4022026,
     noiseDots: [],
     entityResources: {
       influence: 72,
@@ -1711,11 +1713,12 @@ test("Entity role snapshots expose only its own Dread progression and purchased 
 });
 
 test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate state from the client", async () => {
-  const [protocol, actions, scene, entityScene] = await Promise.all([
+  const [protocol, actions, scene, entityScene, gameData] = await Promise.all([
     readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8"),
     readFile(new URL("../src/game/networkActions.js", import.meta.url), "utf8"),
     readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8"),
-    readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8")
+    readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/data/gameData.ts", import.meta.url), "utf8")
   ]);
 
   const input = createInputMessage(60, {
@@ -1764,9 +1767,9 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(scene.includes("private activateEntityBarricade(): void"));
   assert.ok(scene.includes("private updateDoorBarricades(time: number): void"));
   assert.ok(scene.includes("BALANCE.entity.barricadeDurationMs"));
-  assert.ok(scene.includes("barricadeUnlockDread: 60"));
-  assert.ok(scene.includes("barricadeInfluenceCost: 20"));
-  assert.ok(scene.includes("barricadeCooldownMs: 25_000"));
+  assert.ok(gameData.includes("barricadeUnlockDread: 60"));
+  assert.ok(gameData.includes("barricadeInfluenceCost: 20"));
+  assert.ok(gameData.includes("barricadeCooldownMs: 25_000"));
   assert.ok(scene.includes("if (pressed.barricade) this.activateEntityBarricade()"));
   assert.ok(entityScene.includes("upgradeLingeringEcho: Phaser.Input.Keyboard.KeyCodes.ONE"));
   assert.ok(entityScene.includes("upgradeInfluenceFlow: Phaser.Input.Keyboard.KeyCodes.FOUR"));
