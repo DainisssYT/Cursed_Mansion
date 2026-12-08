@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { BALANCE, LOOT, ROOMS, type LootDefinition } from "../../data/gameData";
 import {
   generateWorldLayout,
+  getRoomPassageGeometry,
   swapGeneratedRooms,
   type GeneratedWorldLayout,
   type LayoutDoorDefinition
@@ -655,7 +656,6 @@ export class ExploreScene extends Phaser.Scene {
     if (!room) return;
     const roomW = BALANCE.world.roomWidth;
     const roomH = BALANCE.world.roomHeight;
-    const wall = BALANCE.world.wallThickness;
     const x = room.column * roomW;
     const y = room.row * roomH;
     const parts = this.roomFeatureParts[roomIndex] ?? (this.roomFeatureParts[roomIndex] = []);
@@ -674,89 +674,21 @@ export class ExploreScene extends Phaser.Scene {
       return;
     }
 
-    // Corridors and T-junctions are real narrow passages. Their floor and
-    // interior collision walls follow the graph edges attached to this cell.
-    const connectedSides = new Set<string>();
-    for (const door of this.worldLayout.doors) {
-      let otherIndex: number | null = null;
-      if (door.from === roomIndex) otherIndex = door.to;
-      else if (door.to === roomIndex) otherIndex = door.from;
-      if (otherIndex === null) continue;
-      const other = this.worldLayout.rooms[otherIndex];
-      if (!other) continue;
-      if (other.column < room.column) connectedSides.add("west");
-      else if (other.column > room.column) connectedSides.add("east");
-      else if (other.row < room.row) connectedSides.add("north");
-      else if (other.row > room.row) connectedSides.add("south");
-    }
-
-    const centerX = x + roomW / 2;
-    const centerY = y + roomH / 2;
-    const laneWidth = 76;
-    const halfLane = laneWidth / 2;
+    const geometry = getRoomPassageGeometry(this.worldLayout, roomIndex, {
+      wallThickness: BALANCE.world.wallThickness,
+      laneWidth: 76
+    });
+    if (!geometry) return;
     const carpet = this.add.graphics().setDepth(2);
     carpet.fillStyle(room.type === "corridor" ? 0x514238 : 0x5a493b, 0.82);
-
-    const north = connectedSides.has("north");
-    const south = connectedSides.has("south");
-    const west = connectedSides.has("west");
-    const east = connectedSides.has("east");
-
-    const verticalStart = north ? y + wall : centerY - halfLane;
-    const verticalEnd = south ? y + roomH - wall : centerY + halfLane;
-    if (north || south) {
-      carpet.fillRoundedRect(centerX - halfLane, verticalStart,
-        laneWidth, verticalEnd - verticalStart, 6);
-    }
-    const horizontalStart = west ? x + wall : centerX - halfLane;
-    const horizontalEnd = east ? x + roomW - wall : centerX + halfLane;
-    if (west || east) {
-      carpet.fillRoundedRect(horizontalStart, centerY - halfLane,
-        horizontalEnd - horizontalStart, laneWidth, 6);
+    for (const rect of geometry.floorRects) {
+      carpet.fillRoundedRect(rect.x, rect.y, rect.width, rect.height, 6);
     }
     parts.push(carpet);
 
-    // Every side of the central passage gets a collision wall. A wall is
-    // split only where a generated door opens into the matching branch.
-    const addVerticalBoundary = (dividerX: number, opensToSide: boolean): void => {
-      const startY = y + wall;
-      const endY = y + roomH - wall;
-      if (opensToSide) {
-        const upperHeight = Math.max(0, centerY - halfLane - startY);
-        const lowerHeight = Math.max(0, endY - (centerY + halfLane));
-        if (upperHeight > 0) {
-          this.createRoomDivider(roomIndex, dividerX, startY + upperHeight / 2, wall, upperHeight);
-        }
-        if (lowerHeight > 0) {
-          this.createRoomDivider(roomIndex, dividerX, centerY + halfLane + lowerHeight / 2, wall, lowerHeight);
-        }
-      } else {
-        const height = Math.max(0, endY - startY);
-        if (height > 0) this.createRoomDivider(roomIndex, dividerX, startY + height / 2, wall, height);
-      }
-    };
-    addVerticalBoundary(centerX - halfLane, west);
-    addVerticalBoundary(centerX + halfLane, east);
-
-    const addHorizontalBoundary = (dividerY: number, opensToSide: boolean): void => {
-      const startX = x + wall;
-      const endX = x + roomW - wall;
-      if (opensToSide) {
-        const leftWidth = Math.max(0, centerX - halfLane - startX);
-        const rightWidth = Math.max(0, endX - (centerX + halfLane));
-        if (leftWidth > 0) {
-          this.createRoomDivider(roomIndex, startX + leftWidth / 2, dividerY, leftWidth, wall);
-        }
-        if (rightWidth > 0) {
-          this.createRoomDivider(roomIndex, centerX + halfLane + rightWidth / 2, dividerY, rightWidth, wall);
-        }
-      } else {
-        const width = Math.max(0, endX - startX);
-        if (width > 0) this.createRoomDivider(roomIndex, startX + width / 2, dividerY, width, wall);
-      }
-    };
-    addHorizontalBoundary(centerY - halfLane, north);
-    addHorizontalBoundary(centerY + halfLane, south);
+    for (const wall of geometry.wallRects) {
+      this.createRoomDivider(roomIndex, wall.x, wall.y, wall.width, wall.height);
+    }
   }
 
   private createRoomDivider(

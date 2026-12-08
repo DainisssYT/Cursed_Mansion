@@ -74,6 +74,25 @@ export function generateWorldLayout(
   }
 ): GeneratedWorldLayout;
 
+export interface RoomPassageRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface RoomPassageGeometry {
+  connectedSides: Array<"north" | "south" | "east" | "west">;
+  floorRects: RoomPassageRect[];
+  wallRects: RoomPassageRect[];
+}
+
+export function getRoomPassageGeometry(
+  layout: GeneratedWorldLayout,
+  roomIndex: number,
+  options?: { wallThickness?: number; laneWidth?: number }
+): RoomPassageGeometry | null;
+
 export function swapGeneratedRooms(
   layout: GeneratedWorldLayout,
   firstIndex: number,

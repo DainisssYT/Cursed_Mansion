@@ -282,6 +282,108 @@ export function generateWorldLayout(seed, roomDefinitions, config = {}) {
  * preserved. The locked-room designation moves with its room; special doors
  * are recalculated and remain locked until the host has purchased the gate key.
  */
+export function getRoomPassageGeometry(layout, roomIndex, options = {}) {
+  if (!layout || !Array.isArray(layout.rooms) || !Array.isArray(layout.doors) ||
+    !Number.isInteger(roomIndex) || roomIndex < 0 || roomIndex >= layout.rooms.length) {
+    return null;
+  }
+  const room = layout.rooms[roomIndex];
+  if (!room || (room.type !== "corridor" && room.type !== "t-junction")) return null;
+
+  const roomWidth = Number(layout.roomWidth) || 420;
+  const roomHeight = Number(layout.roomHeight) || 300;
+  const wallThickness = Number.isFinite(options.wallThickness) && options.wallThickness > 0
+    ? options.wallThickness : 20;
+  const laneWidth = Number.isFinite(options.laneWidth) && options.laneWidth > wallThickness * 2
+    ? options.laneWidth : 76;
+  const halfLane = laneWidth / 2;
+  const x = room.column * roomWidth;
+  const y = room.row * roomHeight;
+  const centerX = x + roomWidth / 2;
+  const centerY = y + roomHeight / 2;
+  const connectedSides = new Set();
+
+  for (const door of layout.doors) {
+    let otherIndex = null;
+    if (door.from === roomIndex) otherIndex = door.to;
+    else if (door.to === roomIndex) otherIndex = door.from;
+    if (otherIndex === null) continue;
+    const other = layout.rooms[otherIndex];
+    if (!other) continue;
+    if (other.column < room.column) connectedSides.add("west");
+    else if (other.column > room.column) connectedSides.add("east");
+    else if (other.row < room.row) connectedSides.add("north");
+    else if (other.row > room.row) connectedSides.add("south");
+  }
+
+  const north = connectedSides.has("north");
+  const south = connectedSides.has("south");
+  const west = connectedSides.has("west");
+  const east = connectedSides.has("east");
+  const floorRects = [];
+  const wallRects = [];
+
+  if (north || south) {
+    const startY = north ? y + wallThickness : centerY - halfLane;
+    const endY = south ? y + roomHeight - wallThickness : centerY + halfLane;
+    floorRects.push({
+      x: centerX - halfLane, y: startY,
+      width: laneWidth, height: endY - startY
+    });
+  }
+  if (west || east) {
+    const startX = west ? x + wallThickness : centerX - halfLane;
+    const endX = east ? x + roomWidth - wallThickness : centerX + halfLane;
+    floorRects.push({
+      x: startX, y: centerY - halfLane,
+      width: endX - startX, height: laneWidth
+    });
+  }
+
+  const addVerticalBoundary = (dividerX, opensToSide) => {
+    const startY = y + wallThickness;
+    const endY = y + roomHeight - wallThickness;
+    if (opensToSide) {
+      const upperHeight = Math.max(0, centerY - halfLane - startY);
+      const lowerHeight = Math.max(0, endY - (centerY + halfLane));
+      if (upperHeight > 0) {
+        wallRects.push({ x: dividerX, y: startY + upperHeight / 2, width: wallThickness, height: upperHeight });
+      }
+      if (lowerHeight > 0) {
+        wallRects.push({ x: dividerX, y: centerY + halfLane + lowerHeight / 2, width: wallThickness, height: lowerHeight });
+      }
+    } else {
+      const height = Math.max(0, endY - startY);
+      if (height > 0) wallRects.push({ x: dividerX, y: startY + height / 2, width: wallThickness, height });
+    }
+  };
+
+  const addHorizontalBoundary = (dividerY, opensToSide) => {
+    const startX = x + wallThickness;
+    const endX = x + roomWidth - wallThickness;
+    if (opensToSide) {
+      const leftWidth = Math.max(0, centerX - halfLane - startX);
+      const rightWidth = Math.max(0, endX - (centerX + halfLane));
+      if (leftWidth > 0) {
+        wallRects.push({ x: startX + leftWidth / 2, y: dividerY, width: leftWidth, height: wallThickness });
+      }
+      if (rightWidth > 0) {
+        wallRects.push({ x: centerX + halfLane + rightWidth / 2, y: dividerY, width: rightWidth, height: wallThickness });
+      }
+    } else {
+      const width = Math.max(0, endX - startX);
+      if (width > 0) wallRects.push({ x: startX + width / 2, y: dividerY, width, height: wallThickness });
+    }
+  };
+
+  addVerticalBoundary(centerX - halfLane, west);
+  addVerticalBoundary(centerX + halfLane, east);
+  addHorizontalBoundary(centerY - halfLane, north);
+  addHorizontalBoundary(centerY + halfLane, south);
+
+  return { connectedSides: [...connectedSides], floorRects, wallRects };
+}
+
 export function swapGeneratedRooms(layout, firstIndex, secondIndex, gateUnlocked = false) {
   if (!layout || !Array.isArray(layout.rooms) || !Array.isArray(layout.doors) ||
     !Number.isInteger(firstIndex) || !Number.isInteger(secondIndex) ||

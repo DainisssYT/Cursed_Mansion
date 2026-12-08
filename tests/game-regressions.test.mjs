@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { ROOMS } from "../src/data/rooms.js";
-import { generateWorldLayout, getReachableRoomIndices, isValidRoomGrid, roomIndexAtPosition, swapGeneratedRooms } from "../src/game/worldLayout.js";
+import { generateWorldLayout, getReachableRoomIndices, getRoomPassageGeometry, isValidRoomGrid, roomIndexAtPosition, swapGeneratedRooms } from "../src/game/worldLayout.js";
 import {
   buildVisibilityPolygon,
   castRayToWall,
@@ -237,17 +237,48 @@ test("many seeds always leave both relic rooms reachable after required locks ar
   }
 });
 
-test("corridor and T-junction room types build real collision-bounded passage arms", async () => {
-  const scene = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
-  assert.ok(scene.includes("private createRoomDivider("));
-  assert.ok(scene.includes("this.physics.add.existing(divider, true)"));
-  assert.ok(scene.includes("private roomWallParts: Phaser.GameObjects.Rectangle[][]"));
-  assert.ok(scene.includes('connectedSides.add("north")'));
-  assert.ok(scene.includes('connectedSides.add("south")'));
-  assert.ok(scene.includes('connectedSides.add("east")'));
-  assert.ok(scene.includes('connectedSides.add("west")'));
-  assert.ok(scene.includes("addVerticalBoundary(centerX - halfLane, west)"));
-  assert.ok(scene.includes("addHorizontalBoundary(centerY + halfLane, south)"));
+test("corridor and T-junction geometry has connected floors and collision walls", () => {
+  const corridorLayout = {
+    roomWidth: 420,
+    roomHeight: 300,
+    rooms: [
+      { index: 0, column: 0, row: 0, type: "normal" },
+      { index: 1, column: 1, row: 0, type: "corridor" },
+      { index: 2, column: 2, row: 0, type: "normal" }
+    ],
+    doors: [{ from: 0, to: 1 }, { from: 1, to: 2 }]
+  };
+  const corridor = getRoomPassageGeometry(corridorLayout, 1);
+  assert.deepEqual(new Set(corridor.connectedSides), new Set(["west", "east"]));
+  assert.equal(corridor.floorRects.length, 1);
+  assert.equal(corridor.floorRects[0].width, 420 - 40);
+  assert.equal(corridor.floorRects[0].height, 76);
+  assert.equal(corridor.wallRects.length, 2);
+  assert.ok(corridor.wallRects.every((wall) => wall.width > 300 && wall.height === 20));
+
+  const junctionLayout = {
+    roomWidth: 420,
+    roomHeight: 300,
+    rooms: [
+      { index: 0, column: 0, row: 0, type: "normal" },
+      { index: 1, column: 1, row: 0, type: "normal" },
+      { index: 2, column: 2, row: 0, type: "normal" },
+      { index: 3, column: 0, row: 1, type: "normal" },
+      { index: 4, column: 1, row: 1, type: "t-junction" },
+      { index: 5, column: 2, row: 1, type: "normal" },
+      { index: 6, column: 0, row: 2, type: "normal" },
+      { index: 7, column: 1, row: 2, type: "normal" },
+      { index: 8, column: 2, row: 2, type: "normal" }
+    ],
+    doors: [{ from: 1, to: 4 }, { from: 4, to: 7 }, { from: 4, to: 5 }]
+  };
+  const junction = getRoomPassageGeometry(junctionLayout, 4);
+  assert.deepEqual(new Set(junction.connectedSides), new Set(["north", "south", "east"]));
+  assert.equal(junction.floorRects.length, 2);
+  assert.equal(junction.wallRects.length, 7);
+  assert.ok(junction.floorRects.some((rect) => rect.height === 76 && rect.width === 380));
+  assert.ok(junction.floorRects.some((rect) => rect.width === 76 && rect.height === 260));
+  assert.equal(getRoomPassageGeometry(junctionLayout, 0), null);
 });
 
 test("room indexing works across all rows and columns", () => {
