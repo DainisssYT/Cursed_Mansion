@@ -177,18 +177,18 @@ test("room rearrangement swaps templates, moves the locked-room rule, and preser
   });
   const firstIndex = 0;
   const secondIndex = 5;
-  const first = { id: layout.rooms[firstIndex].id, name: layout.rooms[firstIndex].name };
-  const second = { id: layout.rooms[secondIndex].id, name: layout.rooms[secondIndex].name };
+  const first = { id: layout.rooms[firstIndex].id, name: layout.rooms[firstIndex].name, wing: layout.rooms[firstIndex].wing };
+  const second = { id: layout.rooms[secondIndex].id, name: layout.rooms[secondIndex].name, wing: layout.rooms[secondIndex].wing };
   const firstPosition = { column: layout.rooms[firstIndex].column, row: layout.rooms[firstIndex].row };
   const secondPosition = { column: layout.rooms[secondIndex].column, row: layout.rooms[secondIndex].row };
   const result = swapGeneratedRooms(layout, firstIndex, secondIndex, false);
   assert.ok(result);
   assert.deepEqual(
-    { id: layout.rooms[firstIndex].id, name: layout.rooms[firstIndex].name },
+    { id: layout.rooms[firstIndex].id, name: layout.rooms[firstIndex].name, wing: layout.rooms[firstIndex].wing },
     second
   );
   assert.deepEqual(
-    { id: layout.rooms[secondIndex].id, name: layout.rooms[secondIndex].name },
+    { id: layout.rooms[secondIndex].id, name: layout.rooms[secondIndex].name, wing: layout.rooms[secondIndex].wing },
     first
   );
   assert.deepEqual(
@@ -1834,6 +1834,7 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(scene.includes("private activateEntityRoomRearrange(): void"));
   assert.ok(scene.includes("findFarthestUnoccupiedRoomPair(occupied)"));
   assert.ok(scene.includes("this.exploredRooms.delete(firstIndex)"));
+  assert.ok(scene.includes("?? -1"));
   assert.ok(scene.includes("private updateDoorBarricades(time: number): void"));
   assert.ok(scene.includes("BALANCE.entity.barricadeDurationMs"));
   assert.ok(gameData.includes("barricadeUnlockDread: 60"));
