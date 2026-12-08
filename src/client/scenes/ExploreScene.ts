@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { BALANCE, LOOT, ROOMS, type LootDefinition } from "../../data/gameData";
 import {
   generateWorldLayout,
+  swapGeneratedRooms,
   type GeneratedWorldLayout,
   type LayoutDoorDefinition
 } from "../../game/worldLayout.js";
@@ -144,6 +145,10 @@ export class ExploreScene extends Phaser.Scene {
   private gateParts: Phaser.GameObjects.Rectangle[] = [];
   private doorParts = new Map<string, LayoutDoorPart>();
   private worldLayout!: GeneratedWorldLayout;
+  private roomFloorParts: Array<Phaser.GameObjects.Rectangle | undefined> = [];
+  private roomLabelParts: Array<Phaser.GameObjects.Text | undefined> = [];
+  private roomFeatureParts: Phaser.GameObjects.GameObject[][] = [];
+  private roomFurnitureParts: Phaser.GameObjects.GameObject[][] = [];
   private loot: LootObject[] = [];
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private hud!: Phaser.GameObjects.Text;
@@ -212,6 +217,8 @@ export class ExploreScene extends Phaser.Scene {
   private nextFurnitureReadyAt = 0;
   private nextFurnitureId = 0;
   private nextBarricadeReadyAt = 0;
+  private nextRoomRearrangeReadyAt = 0;
+  private roomRearrangeCount = 0;
 
   private readonly worldWidth = BALANCE.world.columns * BALANCE.world.roomWidth;
   private readonly worldHeight = BALANCE.world.rows * BALANCE.world.roomHeight + BALANCE.world.outsideHeight;
@@ -264,6 +271,10 @@ export class ExploreScene extends Phaser.Scene {
   private resetRunState(): void {
     this.gateParts = [];
     this.doorParts.clear();
+    this.roomFloorParts = [];
+    this.roomLabelParts = [];
+    this.roomFeatureParts = [];
+    this.roomFurnitureParts = [];
     this.loot = [];
     this.flashlightVisibilityPolygon = [];
     this.nextFogRefreshAt = 0;
@@ -314,6 +325,8 @@ export class ExploreScene extends Phaser.Scene {
     this.nextFurnitureReadyAt = 0;
     this.nextFurnitureId = 0;
     this.nextBarricadeReadyAt = 0;
+    this.nextRoomRearrangeReadyAt = 0;
+    this.roomRearrangeCount = 0;
   }
 
   create(data: ExploreSceneData = {}): void {
@@ -1089,6 +1102,7 @@ export class ExploreScene extends Phaser.Scene {
           if (pressed.summonWisp) this.activateEntityWisp();
           if (pressed.hauntFurniture) this.activateHauntedFurniture();
           if (pressed.barricade) this.activateEntityBarricade();
+          if (pressed.rearrangeRooms) this.activateEntityRoomRearrange();
           if (pressed.buyLingeringEcho) this.buyEntityUpgrade("lingeringEcho");
           if (pressed.buyWispHaste) this.buyEntityUpgrade("wispHaste");
           if (pressed.buyHauntReach) this.buyEntityUpgrade("hauntReach");
@@ -2351,7 +2365,8 @@ export class ExploreScene extends Phaser.Scene {
         deeperReservesLevel: this.entityProgression.passives.deeperReserves,
         wispCooldownMsRemaining: Math.max(0, this.nextWispReadyAt - time),
         hauntedFurnitureCooldownMsRemaining: Math.max(0, this.nextFurnitureReadyAt - time),
-        barricadeCooldownMsRemaining: Math.max(0, this.nextBarricadeReadyAt - time)
+        barricadeCooldownMsRemaining: Math.max(0, this.nextBarricadeReadyAt - time),
+        rearrangeRoomsCooldownMsRemaining: Math.max(0, this.nextRoomRearrangeReadyAt - time)
       },
       loot: this.loot.map((item) => ({
         id: item.id,
