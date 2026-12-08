@@ -1,5 +1,5 @@
 const ACTION_KEYS = Object.freeze([
-  "interact", "drop", "buy", "entityPulse", "summonWisp", "hauntFurniture", "buyLingeringEcho", "buyWispHaste", "buyHauntReach", "buyInfluenceFlow", "buyDeeperReserves", "medkit", "buyBandage", "buyMedkit"
+  "interact", "drop", "buy", "entityPulse", "summonWisp", "hauntFurniture", "buyLingeringEcho", "buyWispHaste", "buyHauntReach", "buyInfluenceFlow", "buyDeeperReserves", "barricade", "medkit", "buyBandage", "buyMedkit"
 ]);
 
 // Return only rising-edge action presses. Network input arrives every frame,

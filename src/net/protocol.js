@@ -11,7 +11,7 @@ const INPUT_KEYS = Object.freeze([
   "up", "down", "left", "right", "sneak", "sprint", "interact", "drop",
   "flashlight", "map", "buy", "entityPulse",
   "revive", "bandage", "medkit", "buyBandage", "buyMedkit", "summonWisp", "hauntFurniture", "buyLingeringEcho", "buyWispHaste", "buyHauntReach",
-  "buyInfluenceFlow", "buyDeeperReserves"
+  "buyInfluenceFlow", "buyDeeperReserves", "barricade"
 ]);
 
 export function normalizeRoomCode(value) {
@@ -163,7 +163,8 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
       "influence", "influenceCap", "dread", "dreadEarned",
       "lingeringEcho", "wispHaste", "hauntReach",
       "influenceFlowLevel", "deeperReservesLevel",
-      "wispCooldownMsRemaining", "hauntedFurnitureCooldownMsRemaining"
+      "wispCooldownMsRemaining", "hauntedFurnitureCooldownMsRemaining",
+      "barricadeCooldownMsRemaining"
     ]);
     snapshot.gameEnded = state.gameEnded === true;
   }

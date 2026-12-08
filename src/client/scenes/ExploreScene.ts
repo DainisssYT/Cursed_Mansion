@@ -211,6 +211,7 @@ export class ExploreScene extends Phaser.Scene {
   private hauntedFurnitureGraphic!: Phaser.GameObjects.Graphics;
   private nextFurnitureReadyAt = 0;
   private nextFurnitureId = 0;
+  private nextBarricadeReadyAt = 0;
 
   private readonly worldWidth = BALANCE.world.columns * BALANCE.world.roomWidth;
   private readonly worldHeight = BALANCE.world.rows * BALANCE.world.roomHeight + BALANCE.world.outsideHeight;
@@ -312,6 +313,7 @@ export class ExploreScene extends Phaser.Scene {
     this.hauntedFurnitureAttack = null;
     this.nextFurnitureReadyAt = 0;
     this.nextFurnitureId = 0;
+    this.nextBarricadeReadyAt = 0;
   }
 
   create(data: ExploreSceneData = {}): void {
@@ -470,6 +472,7 @@ export class ExploreScene extends Phaser.Scene {
       this.updateEntityResources(time, delta);
       this.updateEntityWisp(time, delta);
       this.updateHauntedFurnitureAttack(time);
+      this.updateDoorBarricades(time);
       this.entityTemporarySpots = this.entityTemporarySpots.filter((spot) => spot.expiresAt > time);
       if (time >= this.nextNetworkSnapshotAt) {
         this.nextNetworkSnapshotAt = time + 1000 / 15;
@@ -701,6 +704,10 @@ export class ExploreScene extends Phaser.Scene {
   private openLayoutDoor(part: LayoutDoorPart): boolean {
     const door = part.definition;
     if (door.open) return false;
+    if (door.barricadedUntil > this.time.now) {
+      this.showMessage("The Entity's barricade is still holding.", 1800);
+      return false;
+    }
     if (door.locked) {
       this.showMessage("This door is locked. Buy a gate key at the van.", 1900);
       return false;
@@ -718,6 +725,10 @@ export class ExploreScene extends Phaser.Scene {
   private tryOpenNearbyDoor(x: number, y: number, playerName = "You"): boolean {
     const door = this.nearestClosedDoor(x, y);
     if (!door) return false;
+    if (door.definition.barricadedUntil > this.time.now) {
+      this.showMessage(playerName + ": the Entity has barricaded this passage.", 1800);
+      return true;
+    }
     if (door.definition.locked) {
       this.showMessage(playerName + ": this door is locked. Buy a gate key at the van.", 1900);
       return true;
@@ -1077,6 +1088,7 @@ export class ExploreScene extends Phaser.Scene {
           if (pressed.entityPulse) this.activateEntityPulse();
           if (pressed.summonWisp) this.activateEntityWisp();
           if (pressed.hauntFurniture) this.activateHauntedFurniture();
+          if (pressed.barricade) this.activateEntityBarricade();
           if (pressed.buyLingeringEcho) this.buyEntityUpgrade("lingeringEcho");
           if (pressed.buyWispHaste) this.buyEntityUpgrade("wispHaste");
           if (pressed.buyHauntReach) this.buyEntityUpgrade("hauntReach");
@@ -1599,6 +1611,16 @@ export class ExploreScene extends Phaser.Scene {
         const part = this.doorParts.get(rawDoor.id);
         if (!part) continue;
         if (typeof rawDoor.locked === "boolean") part.definition.locked = rawDoor.locked;
+        if (Number.isFinite(rawDoor.barricadedUntil)) {
+          part.definition.barricadedUntil = Number(rawDoor.barricadedUntil);
+          if (part.definition.barricadedUntil > Number(snapshot.serverTime ?? 0)) {
+            part.sprite.setFillStyle(0x75434e).setStrokeStyle(3, 0xc98b99);
+          } else {
+            part.sprite.setFillStyle(part.definition.kind === "gate" ? 0x765040 :
+              part.definition.kind === "locked-room" ? 0x68434a : 0x705942)
+              .setStrokeStyle(3, part.definition.kind === "normal" ? 0xc2a274 : 0xe0a26d);
+          }
+        }
         if (typeof rawDoor.open === "boolean") {
           part.definition.open = rawDoor.open;
           const body = part.sprite.body as Phaser.Physics.Arcade.StaticBody | undefined;
@@ -1790,6 +1812,63 @@ export class ExploreScene extends Phaser.Scene {
 
   private getEntityInfluenceCap(): number {
     return BALANCE.entity.influenceCap + this.getEntityPassiveEffects().influenceCapBonus;
+  }
+
+  private activateEntityBarricade(): void {
+    if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;
+    const now = this.time.now;
+    if (this.entityProgression.dreadEarned < BALANCE.entity.barricadeUnlockDread) return;
+    if (now < this.nextBarricadeReadyAt) return;
+    if (this.entityInfluence < BALANCE.entity.barricadeInfluenceCost) return;
+
+    const recentNoise = this.noiseEvents
+      .filter((event) => event.expiresAt > now)
+      .sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (!recentNoise) return;
+
+    const occupied = [
+      { x: this.player.x, y: this.player.y },
+      ...[...this.remotePlayers.values()]
+        .filter((remote) => remote.lifeState === LIFE_STATES.ALIVE)
+        .map((remote) => ({ x: remote.sprite.x, y: remote.sprite.y }))
+    ];
+    const candidates = [...this.doorParts.values()]
+      .filter((part) =>
+        part.definition.open &&
+        !part.definition.locked &&
+        part.definition.barricadedUntil <= now &&
+        occupied.every((player) =>
+          Phaser.Math.Distance.Between(player.x, player.y, part.sprite.x, part.sprite.y) > 112
+        )
+      )
+      .sort((a, b) =>
+        Phaser.Math.Distance.Between(a.sprite.x, a.sprite.y, recentNoise.x, recentNoise.y) -
+        Phaser.Math.Distance.Between(b.sprite.x, b.sprite.y, recentNoise.x, recentNoise.y)
+      );
+    const target = candidates[0];
+    if (!target) return;
+
+    this.entityInfluence -= BALANCE.entity.barricadeInfluenceCost;
+    this.nextBarricadeReadyAt = now + BALANCE.entity.barricadeCooldownMs;
+    target.definition.open = false;
+    target.definition.barricadedUntil = now + BALANCE.entity.barricadeDurationMs;
+    const body = target.sprite.body as Phaser.Physics.Arcade.StaticBody | undefined;
+    if (body) body.enable = true;
+    target.sprite.setVisible(true).setFillStyle(0x75434e);
+    target.sprite.setStrokeStyle(3, 0xc98b99);
+    this.showMessage("The Entity barricaded a passage!", 1800);
+  }
+
+  private updateDoorBarricades(time: number): void {
+    for (const part of this.doorParts.values()) {
+      const door = part.definition;
+      if (door.barricadedUntil <= 0 || door.barricadedUntil > time) continue;
+      door.barricadedUntil = 0;
+      door.open = true;
+      const body = part.sprite.body as Phaser.Physics.Arcade.StaticBody | undefined;
+      if (body) body.enable = false;
+      part.sprite.setVisible(false);
+    }
   }
 
   private updateEntityResources(time: number, delta: number): void {
@@ -2268,7 +2347,8 @@ export class ExploreScene extends Phaser.Scene {
         influenceFlowLevel: this.entityProgression.passives.influenceFlow,
         deeperReservesLevel: this.entityProgression.passives.deeperReserves,
         wispCooldownMsRemaining: Math.max(0, this.nextWispReadyAt - time),
-        hauntedFurnitureCooldownMsRemaining: Math.max(0, this.nextFurnitureReadyAt - time)
+        hauntedFurnitureCooldownMsRemaining: Math.max(0, this.nextFurnitureReadyAt - time),
+        barricadeCooldownMsRemaining: Math.max(0, this.nextBarricadeReadyAt - time)
       },
       loot: this.loot.map((item) => ({
         id: item.id,
@@ -2879,7 +2959,8 @@ export class ExploreScene extends Phaser.Scene {
       const x = (firstX + secondX) / 2;
       const y = (firstY + secondY) / 2;
       this.mapGraphic.fillStyle(
-        door.locked ? 0xa44646 : door.open ? 0x6d9d70 : 0xd1ae73,
+        door.barricadedUntil > this.time.now ? 0x9b6fc4 :
+          door.locked ? 0xa44646 : door.open ? 0x6d9d70 : 0xd1ae73,
         1
       );
       this.mapGraphic.fillRect(x - (door.orientation === "vertical" ? 2 : 5),

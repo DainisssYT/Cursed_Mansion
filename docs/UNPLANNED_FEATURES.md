@@ -12,7 +12,7 @@ Keep the host authoritative for door opening, lock state, and any later layout c
 
 ### Planned follow-on work for this addition
 
-- Add the Entity's timed barricade ability to temporarily block a passage, with host-side validation, cost/cooldown data, and snapshots to Explorers.
+- [x] Add the Entity's timed barricade ability to temporarily block an open, unoccupied passage near recent noise. Host validates unlock, Influence, cooldown, and room occupancy; snapshots carry the barricade expiry to clients.
 - Add room rearrangement / room swaps. The host must choose rooms with no Explorer inside, move their contents consistently (including relics, valuables, furniture and doors), and mark stale Explorer map knowledge as unknown until revisited.
 - Consider extra room templates, dead ends, optional loops, room hazards, environmental variants, and seed copy/paste UI. Keep all relic paths solvable and avoid random generation rules that can softlock a round.
 - Add a dedicated layout validator and seed regression corpus before expanding the number of floor cells or introducing multi-floor generation.

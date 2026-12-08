@@ -36,6 +36,7 @@ interface EntityMapDoor {
   orientation: "vertical" | "horizontal";
   open: boolean;
   locked: boolean;
+  barricaded: boolean;
   x: number;
   y: number;
   width: number;
@@ -58,6 +59,7 @@ export class EntityScene extends Phaser.Scene {
   private abilityText!: Phaser.GameObjects.Text;
   private wispText!: Phaser.GameObjects.Text;
   private hauntText!: Phaser.GameObjects.Text;
+  private barricadeText!: Phaser.GameObjects.Text;
   private upgradeToggleText!: Phaser.GameObjects.Text;
   private upgradeTitle!: Phaser.GameObjects.Text;
   private upgradePanel!: Phaser.GameObjects.Graphics;
@@ -83,6 +85,7 @@ export class EntityScene extends Phaser.Scene {
   private passives: Record<EntityPassiveKey, number> = { influenceFlow: 0, deeperReserves: 0 };
   private wispCooldownMsRemaining = 0;
   private hauntedFurnitureCooldownMsRemaining = 0;
+  private barricadeCooldownMsRemaining = 0;
   private remainingMs = BALANCE.round.durationSeconds * 1000;
   private snapshotSequence = 0;
   private mapX = 0;
@@ -140,6 +143,7 @@ export class EntityScene extends Phaser.Scene {
     this.passives = { influenceFlow: 0, deeperReserves: 0 };
     this.wispCooldownMsRemaining = 0;
     this.hauntedFurnitureCooldownMsRemaining = 0;
+    this.barricadeCooldownMsRemaining = 0;
     this.noiseDots = [];
     this.temporarySpots = [];
     this.remainingMs = BALANCE.round.durationSeconds * 1000;
@@ -228,6 +232,15 @@ export class EntityScene extends Phaser.Scene {
       letterSpacing: 1
     }).setOrigin(1, 0).setScrollFactor(0).setDepth(41).setInteractive({ useHandCursor: true });
 
+    this.barricadeText = this.addReadableText(0, 0, "B  ·  BARRICADE  ·  20 INFLUENCE / 60 DREAD", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "11px",
+      color: "#e5d6ef",
+      backgroundColor: "#3d344e",
+      padding: { x: 12, y: 8 },
+      letterSpacing: 1
+    }).setOrigin(1, 0).setScrollFactor(0).setDepth(41).setInteractive({ useHandCursor: true });
+
     this.upgradeToggleText = this.addReadableText(0, 0, "U  ·  ENTITY UPGRADES", {
       fontFamily: "Arial, sans-serif",
       fontSize: "11px",
@@ -270,10 +283,12 @@ export class EntityScene extends Phaser.Scene {
     this.abilityText.on("pointerdown", () => this.requestEchoPulse());
     this.wispText.on("pointerdown", () => this.requestSummonWisp());
     this.hauntText.on("pointerdown", () => this.requestHauntedFurniture());
+    this.barricadeText.on("pointerdown", () => this.requestBarricade());
     this.keys = this.input.keyboard!.addKeys({
       pulse: Phaser.Input.Keyboard.KeyCodes.SPACE,
       summon: Phaser.Input.Keyboard.KeyCodes.Q,
       haunt: Phaser.Input.Keyboard.KeyCodes.F,
+      barricade: Phaser.Input.Keyboard.KeyCodes.B,
       shop: Phaser.Input.Keyboard.KeyCodes.U,
       upgradeLingeringEcho: Phaser.Input.Keyboard.KeyCodes.ONE,
       upgradeWispHaste: Phaser.Input.Keyboard.KeyCodes.TWO,
@@ -315,6 +330,7 @@ export class EntityScene extends Phaser.Scene {
       entityPulse: this.keys.pulse.isDown,
       summonWisp: this.keys.summon.isDown,
       hauntFurniture: this.keys.haunt.isDown,
+      barricade: this.keys.barricade.isDown,
       buyLingeringEcho: Phaser.Input.Keyboard.JustDown(this.keys.upgradeLingeringEcho),
       buyWispHaste: Phaser.Input.Keyboard.JustDown(this.keys.upgradeWispHaste),
       buyHauntReach: Phaser.Input.Keyboard.JustDown(this.keys.upgradeHauntReach),
@@ -366,6 +382,7 @@ export class EntityScene extends Phaser.Scene {
           orientation: door.orientation,
           open: door.open === true,
           locked: door.locked === true,
+          barricaded: Number(door.barricadedUntil) > serverTime,
           x: Number(door.x),
           y: Number(door.y),
           width: Number(door.width)
@@ -424,6 +441,9 @@ export class EntityScene extends Phaser.Scene {
       if (Number.isFinite(resources.hauntedFurnitureCooldownMsRemaining)) {
         this.hauntedFurnitureCooldownMsRemaining = Math.max(0, Number(resources.hauntedFurnitureCooldownMsRemaining));
       }
+      if (Number.isFinite(resources.barricadeCooldownMsRemaining)) {
+        this.barricadeCooldownMsRemaining = Math.max(0, Number(resources.barricadeCooldownMsRemaining));
+      }
     }
 
     if (this.remainingMs <= 0 || snapshot.gameEnded === true) this.expeditionEnded = true;
@@ -467,7 +487,7 @@ export class EntityScene extends Phaser.Scene {
     this.mapPanel.fillStyle(0x302a2a, 1);
     this.mapPanel.fillRect(this.mapX, this.mapY + floorHeight * this.scaleY, mapWidth, BALANCE.world.outsideHeight * this.scaleY);
 
-    for (const room of ROOMS) {
+    for (const room of this.worldRooms) {
       const x = this.mapX + room.column * BALANCE.world.roomWidth * this.scaleX;
       const y = this.mapY + room.row * BALANCE.world.roomHeight * this.scaleY;
       const roomWidth = BALANCE.world.roomWidth * this.scaleX;
@@ -485,7 +505,10 @@ export class EntityScene extends Phaser.Scene {
     for (const door of this.worldDoors) {
       const x = this.mapX + door.x * this.scaleX;
       const y = this.mapY + door.y * this.scaleY;
-      this.mapPanel.fillStyle(door.locked ? 0xb34f4f : door.open ? 0x6da979 : 0xd4b477, 1);
+      this.mapPanel.fillStyle(
+        door.barricaded ? 0x9b6fc4 : door.locked ? 0xb34f4f : door.open ? 0x6da979 : 0xd4b477,
+        1
+      );
       if (door.orientation === "vertical") {
         this.mapPanel.fillRect(x - 2, y - (door.width * this.scaleY) / 2, 4, door.width * this.scaleY);
       } else {
@@ -497,7 +520,7 @@ export class EntityScene extends Phaser.Scene {
     this.roomLabels = this.worldRooms.map((room) => {
       const x = this.mapX + (room.column + 0.5) * BALANCE.world.roomWidth * this.scaleX;
       const y = this.mapY + (room.row + 0.5) * BALANCE.world.roomHeight * this.scaleY;
-      const roomKind = room.type === "normal" ? "" : "\\n" + room.type.toUpperCase();
+      const roomKind = room.type === "normal" ? "" : "\n" + room.type.toUpperCase();
       return this.addReadableText(x, y, room.name.toUpperCase() + roomKind, {
         fontFamily: "Arial, sans-serif",
         fontSize: Math.max(8, Math.min(13, mapWidth / 80)) + "px",
@@ -526,6 +549,7 @@ export class EntityScene extends Phaser.Scene {
     this.dreadText.setPosition(panelX + 14, panelY + 37);
     this.upgradeToggleText.setPosition(22, height - 154);
     this.hauntText.setPosition(width - 22, height - 134);
+    this.barricadeText.setPosition(width - 22, height - 180);
     this.abilityText.setPosition(width - 22, height - 88);
     this.wispText.setPosition(width - 22, height - 42);
     this.statusText.setPosition(22, height - 112);
@@ -594,6 +618,16 @@ export class EntityScene extends Phaser.Scene {
       this.wispText.setText("WISP NEEDS  ·  " + BALANCE.entity.wispInfluenceCost + " INFLUENCE");
     } else {
       this.wispText.setText("Q  ·  SUMMON WISP  ·  " + BALANCE.entity.wispInfluenceCost + " INFLUENCE");
+    }
+
+    if (this.dreadEarned < BALANCE.entity.barricadeUnlockDread) {
+      this.barricadeText.setText("B  ·  BARRICADE LOCKED  ·  " + BALANCE.entity.barricadeUnlockDread + " DREAD");
+    } else if (this.barricadeCooldownMsRemaining > 0) {
+      this.barricadeText.setText("BARRICADE COOLDOWN  ·  " + Math.ceil(this.barricadeCooldownMsRemaining / 1000) + "s");
+    } else if (this.influence < BALANCE.entity.barricadeInfluenceCost) {
+      this.barricadeText.setText("B  ·  NEEDS  " + BALANCE.entity.barricadeInfluenceCost + " INFLUENCE");
+    } else {
+      this.barricadeText.setText("B  ·  BARRICADE OPEN DOOR  ·  " + BALANCE.entity.barricadeInfluenceCost + " INFLUENCE");
     }
 
     if (this.dreadEarned < BALANCE.entity.hauntedFurnitureUnlockDread) {
@@ -678,6 +712,28 @@ export class EntityScene extends Phaser.Scene {
     }
     this.networkRoom.sendInput({ hauntFurniture: true });
     this.statusText.setText("A nearby table is charging toward a recent noise. Explorers have 1.2 seconds to react.");
+  }
+
+  private requestBarricade(): void {
+    if (!this.networkRoom || this.leaving || this.expeditionEnded) return;
+    if (this.dreadEarned < BALANCE.entity.barricadeUnlockDread) {
+      this.statusText.setText("Barricade unlocks at " + BALANCE.entity.barricadeUnlockDread + " lifetime Dread.");
+      return;
+    }
+    if (this.barricadeCooldownMsRemaining > 0) {
+      this.statusText.setText("Barricade cooldown: " + Math.ceil(this.barricadeCooldownMsRemaining / 1000) + " seconds.");
+      return;
+    }
+    if (this.influence < BALANCE.entity.barricadeInfluenceCost) {
+      this.statusText.setText("Barricade requires " + BALANCE.entity.barricadeInfluenceCost + " Influence.");
+      return;
+    }
+    if (!this.noiseDots.some((dot) => dot.expiresAt > this.time.now)) {
+      this.statusText.setText("The Entity needs a recent noise trace before barricading a passage.");
+      return;
+    }
+    this.networkRoom.sendInput({ barricade: true });
+    this.statusText.setText("Barricade requested. An open, unoccupied passage near the latest noise will be blocked for 12 seconds.");
   }
 
   private setUpgradePanelOpen(open: boolean): void {

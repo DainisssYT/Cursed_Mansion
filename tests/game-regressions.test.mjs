@@ -1679,7 +1679,8 @@ test("Entity role snapshots expose only its own Dread progression and purchased 
       influenceFlowLevel: 2,
       deeperReservesLevel: 1,
       wispCooldownMsRemaining: 0,
-      hauntedFurnitureCooldownMsRemaining: 5000
+      hauntedFurnitureCooldownMsRemaining: 5000,
+      barricadeCooldownMsRemaining: 12_000
     },
     players: [{ id: "explorer-secret", x: 123, y: 456, health: 1 }],
     gameEnded: false
@@ -1696,7 +1697,8 @@ test("Entity role snapshots expose only its own Dread progression and purchased 
     influenceFlowLevel: 2,
     deeperReservesLevel: 1,
     wispCooldownMsRemaining: 0,
-    hauntedFurnitureCooldownMsRemaining: 5000
+    hauntedFurnitureCooldownMsRemaining: 5000,
+    barricadeCooldownMsRemaining: 12_000
   });
   assert.equal("players" in entity, false);
   assert.equal("visibleThreats" in entity, false);
@@ -1716,13 +1718,15 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
     buyWispHaste: false,
     buyHauntReach: true,
     buyInfluenceFlow: true,
-    buyDeeperReserves: false
+    buyDeeperReserves: false,
+    barricade: true
   });
   assert.equal(isValidInputMessage(input), true);
   assert.equal(input.keys.buyLingeringEcho, true);
   assert.equal(input.keys.buyHauntReach, true);
   assert.equal(input.keys.buyInfluenceFlow, true);
   assert.equal(input.keys.buyDeeperReserves, false);
+  assert.equal(input.keys.barricade, true);
   assert.equal(isValidInputMessage({ ...input, keys: { ...input.keys, arbitrary: true } }), false);
 
   const pressed = getPressedNetworkActions(input.keys, {});
@@ -1732,6 +1736,10 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(actions.includes('"buyLingeringEcho"'));
   assert.ok(actions.includes('"buyInfluenceFlow"'));
   assert.ok(actions.includes('"buyDeeperReserves"'));
+  assert.ok(actions.includes('"barricade"'));
+  assert.equal(getPressedNetworkActions({ barricade: true }, {}).barricade, true);
+  assert.equal(getPressedNetworkActions({ barricade: true }, { barricade: true }).barricade, false);
+  assert.ok(protocol.includes('"barricade"'));
   assert.ok(protocol.includes('"buyLingeringEcho"'));
   assert.ok(protocol.includes('"buyInfluenceFlow"'));
   assert.ok(protocol.includes('"buyDeeperReserves"'));
@@ -1746,6 +1754,12 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(scene.includes('deeperReservesLevel: this.entityProgression.passives.deeperReserves'));
   assert.ok(scene.includes("purchaseEntityUpgradeState(this.entityProgression, key, costs[key])"));
   assert.ok(entityScene.includes("U  ·  ENTITY UPGRADES"));
+  assert.ok(entityScene.includes("private requestBarricade(): void"));
+  assert.ok(entityScene.includes("barricade: Phaser.Input.Keyboard.KeyCodes.B"));
+  assert.ok(scene.includes("private activateEntityBarricade(): void"));
+  assert.ok(scene.includes("private updateDoorBarricades(time: number): void"));
+  assert.ok(scene.includes("BALANCE.entity.barricadeDurationMs"));
+  assert.ok(scene.includes("if (pressed.barricade) this.activateEntityBarricade()"));
   assert.ok(entityScene.includes("upgradeLingeringEcho: Phaser.Input.Keyboard.KeyCodes.ONE"));
   assert.ok(entityScene.includes("upgradeInfluenceFlow: Phaser.Input.Keyboard.KeyCodes.FOUR"));
   assert.ok(entityScene.includes("upgradeDeeperReserves: Phaser.Input.Keyboard.KeyCodes.FIVE"));
