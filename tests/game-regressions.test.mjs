@@ -710,6 +710,12 @@ test("the menu registers online create/join actions and the lobby is a Phaser sc
   assert.ok(lobby.includes('super("NetworkLobbyScene")'));
   assert.ok(lobby.includes("PeerRoom.createHost"));
   assert.ok(lobby.includes("PeerRoom.join"));
+  assert.ok(lobby.includes("this.worldSeed = Math.floor(Math.random() * 0x1_0000_0000) >>> 0"));
+  assert.ok(lobby.includes("this.seedDigits = String(this.worldSeed)"));
+  assert.ok(lobby.includes("this.seedEditing = false"));
+  assert.ok(lobby.includes("this.worldSeed = parsed >>> 0"));
+  assert.ok(lobby.includes("worldSeed: this.worldSeed"));
+  assert.ok(lobby.includes("room.worldSeed = this.worldSeed"));
 });
 
 test("online Explorer movement sends inputs only and host publishes 15 Hz snapshots", async () => {
