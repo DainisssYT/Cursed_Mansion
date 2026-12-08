@@ -561,7 +561,7 @@ export class ExploreScene extends Phaser.Scene {
         letterSpacing: 1
       }).setDepth(3);
 
-      this.drawFurniture(x, y, index, room.id, this.roomFurnitureParts[index]);
+      this.drawFurniture(x, y, room.id, this.roomFurnitureParts[index]);
     });
 
     // Exterior shell. The opening at the bottom aligns with the van.
@@ -697,7 +697,6 @@ export class ExploreScene extends Phaser.Scene {
     this.drawFurniture(
       room.column * BALANCE.world.roomWidth,
       room.row * BALANCE.world.roomHeight,
-      roomIndex,
       room.id,
       this.roomFurnitureParts[roomIndex]
     );
@@ -827,7 +826,6 @@ export class ExploreScene extends Phaser.Scene {
   private drawFurniture(
     roomX: number,
     roomY: number,
-    roomIndex: number,
     roomId: string,
     parts: Phaser.GameObjects.GameObject[]
   ): void {

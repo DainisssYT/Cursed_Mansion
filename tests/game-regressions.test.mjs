@@ -1824,6 +1824,7 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(entityScene.includes("U  ·  ENTITY UPGRADES"));
   assert.ok(entityScene.includes("private requestBarricade(): void"));
   assert.ok(entityScene.includes("private requestRearrangeRooms(): void"));
+  assert.ok(entityScene.includes("R  ·  REARRANGE ROOMS"));
   assert.ok(entityScene.includes("rearrangeRooms: Phaser.Input.Keyboard.KeyCodes.R"));
   assert.ok(entityScene.includes("barricade: Phaser.Input.Keyboard.KeyCodes.B"));
   assert.ok(scene.includes("private activateEntityBarricade(): void"));

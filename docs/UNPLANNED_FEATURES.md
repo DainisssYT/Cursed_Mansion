@@ -10,10 +10,14 @@ The first version uses the existing 12 fixed-size room cells, but randomizes the
 
 Keep the host authoritative for door opening, lock state, and any later layout changes. Snapshots may expose room/door geometry and state to both roles, but must continue to hide Explorer positions, inventory, and health from the Entity. Do not send live Explorer locations to the Entity just because it has a full overhead layout view.
 
+### Plan relationship
+
+The seeded procedural generator itself is an owner-requested extension not specified in Development Plan v2. The plan does specify room rearrangement as post-MVP work (and lists its intended cost, cooldown and unlock in the Entity ability table), so the room-swap ability below is plan-aligned rather than another unplanned feature.
+
 ### Planned follow-on work for this addition
 
 - [x] Add the Entity's timed barricade ability to temporarily block an open, unoccupied passage near recent noise. Host validates unlock, Influence, cooldown, and room occupancy; snapshots carry the barricade expiry to clients.
-- Add room rearrangement / room swaps. The host must choose rooms with no Explorer inside, move their contents consistently (including relics, valuables, furniture and doors), and mark stale Explorer map knowledge as unknown until revisited.
+- [x] Add the plan's post-MVP **Rearrange Rooms** Entity ability: unlock at 200 lifetime Dread, spend 60 Influence, 90-second cooldown, and swap two rooms only when neither contains an Explorer. Room identity, furniture styling and uncollected loot move; room doorways stay anchored to the grid so connectivity is preserved. The special locked-room door moves with the locked room, and both swapped cells show “?” on the Explorer map until re-entered.
 - Consider extra room templates, dead ends, optional loops, room hazards, environmental variants, and seed copy/paste UI. Keep all relic paths solvable and avoid random generation rules that can softlock a round.
 - Add a dedicated layout validator and seed regression corpus before expanding the number of floor cells or introducing multi-floor generation.
 

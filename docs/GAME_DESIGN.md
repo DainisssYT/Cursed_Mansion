@@ -66,3 +66,8 @@ Stronger Influence Flow costs 50 / 90 / 140 Dread and adds +1 Influence per seco
 ## Seeded mansion layouts (owner-requested extension)
 
 Each expedition may use a deterministic generated layout. The 12 existing room cells remain fixed-size for compatibility, but a host-selected seed changes their connections, room types and closed-door arrangement. Room types include normal rooms, corridors, T-junctions and locked rooms. Explorers open ordinary doors with E; the existing gate key unlocks the sealed wing and locked-room door. The connected room graph must preserve a complete route to both relic rooms after these locks are handled. This is an addition to, not a change to, Development Plan v2. Details and follow-up work are tracked in [UNPLANNED_FEATURES.md](./UNPLANNED_FEATURES.md).
+
+
+## Entity room rearrangement
+
+The post-MVP **Rearrange Rooms** ability is available after 200 lifetime Dread. It costs 60 Influence and has a 90-second cooldown. The host swaps two rooms only when neither contains an Explorer. Room identity, room-specific visual template, and world-state loot move to the other cell; the door graph remains attached to the grid cells so that all passages stay orthogonal and the generated floor remains connected. Door lock state is recalculated for the moved locked room. The two affected rooms are marked with question marks on the Explorer map until any Explorer enters them again.

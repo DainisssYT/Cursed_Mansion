@@ -88,3 +88,8 @@ The host stores Entity passive levels in the match-scoped `EntityProgressionStat
 The optional seeded floor generator lives in `src/game/worldLayout.js`. It keeps the existing fixed-size room grid and creates a deterministic connected graph with closed doors, optional loops, corridors, T-junctions and a locked room. The online host chooses one uint32 seed in the lobby; `PeerRoom` carries that seed in the welcome handshake so every browser generates the same layout locally. The host remains authoritative for door-state changes and includes the current door list in role-filtered snapshots.
 
 The common snapshot may describe room and door layout, but the Entity snapshot must continue to exclude Explorer positions, loot, inventory, health and other Explorer-only data. Future Barricade and room-swap abilities should be host-authoritative and must never weaken that privacy boundary. See [UNPLANNED_FEATURES.md](./UNPLANNED_FEATURES.md) for the owner-requested extension that is outside Development Plan v2.
+
+
+## Host-authoritative room rearrangement
+
+The Entity's plan-aligned Rearrange Rooms action is requested as an edge-triggered input. The host alone selects a far-apart pair of currently unoccupied rooms, swaps their room templates and uncollected loot, updates the locked-room door set, clears their shared discovery state, and broadcasts the new room/door snapshot. Doorway geometry stays attached to its grid cell to preserve the connected graph. Explorer coordinates are used only by the host occupancy check and are never included in Entity snapshots.

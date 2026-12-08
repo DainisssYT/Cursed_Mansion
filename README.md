@@ -74,3 +74,5 @@ The workflow now runs actions/configure-pages before building, so missing Pages 
 Online hosts can change the numeric floor seed in the lobby with **S**, enter digits, then press **Enter** to save it. Guests receive the host's seed automatically and generate the same mansion. Different seeds change the door network and room types while retaining the two relic locations and a solvable route through the mansion.
 
 The Entity can also use **B** to barricade an open passage near recent Explorer noise after earning 60 Dread. It costs 20 Influence, has a 25-second cooldown, and blocks an unoccupied doorway for 12 seconds.
+
+The Entity's **R — Rearrange Rooms** ability unlocks at 200 lifetime Dread, costs 60 Influence, and has a 90-second cooldown. The host swaps two rooms that contain no Explorers; their room styling and uncollected loot move with them. Affected rooms show **?** on the Explorer map until someone re-enters.
