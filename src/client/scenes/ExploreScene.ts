@@ -2900,9 +2900,11 @@ export class ExploreScene extends Phaser.Scene {
         : shopPrompt + "  ·  E van";
     } else if (this.nearestClosedDoor(this.player.x, this.player.y, 100)) {
       const door = this.nearestClosedDoor(this.player.x, this.player.y, 100)!;
-      line = door.definition.locked
-        ? "LOCKED DOOR  ·  Buy the gate key at the van"
-        : "E  ·  OPEN DOOR";
+      line = door.definition.barricadedUntil > this.time.now
+        ? "BARRICADED  ·  The Entity's temporary block is holding"
+        : door.definition.locked
+          ? "LOCKED DOOR  ·  Buy the gate key at the van"
+          : "E  ·  OPEN DOOR";
     } else if (this.carried) {
       line = "G drop " + this.carried.name + "  ·  Return to van  ·  H bandage";
     } else {

@@ -1764,6 +1764,9 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(scene.includes("private activateEntityBarricade(): void"));
   assert.ok(scene.includes("private updateDoorBarricades(time: number): void"));
   assert.ok(scene.includes("BALANCE.entity.barricadeDurationMs"));
+  assert.ok(scene.includes("barricadeUnlockDread: 60"));
+  assert.ok(scene.includes("barricadeInfluenceCost: 20"));
+  assert.ok(scene.includes("barricadeCooldownMs: 25_000"));
   assert.ok(scene.includes("if (pressed.barricade) this.activateEntityBarricade()"));
   assert.ok(entityScene.includes("upgradeLingeringEcho: Phaser.Input.Keyboard.KeyCodes.ONE"));
   assert.ok(entityScene.includes("upgradeInfluenceFlow: Phaser.Input.Keyboard.KeyCodes.FOUR"));

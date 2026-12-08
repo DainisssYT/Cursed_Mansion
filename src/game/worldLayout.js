@@ -184,7 +184,9 @@ export function generateWorldLayout(seed, roomDefinitions, config = {}) {
   // from the wing gate and guarantees both special locks can be represented.
   const lockedCandidates = roomDefinitions
     .map((room, index) => ({ room, index }))
-    .filter(({ room }) => room.column === Math.max(1, gateColumn - 2));
+    .filter(({ room }) =>
+      room.column === Math.max(1, gateColumn - 2) && room.row !== rows - 1
+    );
   const lockedRoomIndex = lockedCandidates.length
     ? lockedCandidates[Math.floor(random() * lockedCandidates.length)].index
     : -1;
