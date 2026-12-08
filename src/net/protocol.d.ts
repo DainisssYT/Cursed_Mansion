@@ -31,6 +31,7 @@ export interface InputKeys {
   buyHauntReach?: boolean;
   buyInfluenceFlow?: boolean;
   buyDeeperReserves?: boolean;
+  barricade?: boolean;
 }
 
 export interface NetworkInputMessage {

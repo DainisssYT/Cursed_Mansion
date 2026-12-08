@@ -375,11 +375,12 @@ export class EntityScene extends Phaser.Scene {
         if (typeof door.id !== "string" || !Number.isInteger(door.from) || !Number.isInteger(door.to) ||
           (door.orientation !== "vertical" && door.orientation !== "horizontal") ||
           !Number.isFinite(door.x) || !Number.isFinite(door.y) || !Number.isFinite(door.width)) return [];
+        const orientation = door.orientation as "vertical" | "horizontal";
         return [{
           id: door.id,
           from: Number(door.from),
           to: Number(door.to),
-          orientation: door.orientation,
+          orientation,
           open: door.open === true,
           locked: door.locked === true,
           barricaded: Number(door.barricadedUntil) > serverTime,
