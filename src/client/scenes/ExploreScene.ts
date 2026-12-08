@@ -717,20 +717,44 @@ export class ExploreScene extends Phaser.Scene {
     if (north || south) {
       const startY = north ? y + wall : centerY + halfLane;
       const endY = south ? y + roomH - wall : centerY - halfLane;
-      const height = Math.max(0, endY - startY);
-      if (height > 0) {
-        this.createRoomDivider(roomIndex, centerX - halfLane, startY + height / 2, wall, height);
-        this.createRoomDivider(roomIndex, centerX + halfLane, startY + height / 2, wall, height);
-      }
+      const addVerticalSide = (dividerX: number, branchOpensHere: boolean): void => {
+        if (branchOpensHere) {
+          const upperHeight = Math.max(0, centerY - halfLane - startY);
+          const lowerHeight = Math.max(0, endY - (centerY + halfLane));
+          if (upperHeight > 0) {
+            this.createRoomDivider(roomIndex, dividerX, startY + upperHeight / 2, wall, upperHeight);
+          }
+          if (lowerHeight > 0) {
+            this.createRoomDivider(roomIndex, dividerX, centerY + halfLane + lowerHeight / 2, wall, lowerHeight);
+          }
+        } else {
+          const height = Math.max(0, endY - startY);
+          if (height > 0) this.createRoomDivider(roomIndex, dividerX, startY + height / 2, wall, height);
+        }
+      };
+      addVerticalSide(centerX - halfLane, west);
+      addVerticalSide(centerX + halfLane, east);
     }
     if (west || east) {
       const startX = west ? x + wall : centerX + halfLane;
       const endX = east ? x + roomW - wall : centerX - halfLane;
-      const width = Math.max(0, endX - startX);
-      if (width > 0) {
-        this.createRoomDivider(roomIndex, startX + width / 2, centerY - halfLane, width, wall);
-        this.createRoomDivider(roomIndex, startX + width / 2, centerY + halfLane, width, wall);
-      }
+      const addHorizontalSide = (dividerY: number, branchOpensHere: boolean): void => {
+        if (branchOpensHere) {
+          const leftWidth = Math.max(0, centerX - halfLane - startX);
+          const rightWidth = Math.max(0, endX - (centerX + halfLane));
+          if (leftWidth > 0) {
+            this.createRoomDivider(roomIndex, startX + leftWidth / 2, dividerY, leftWidth, wall);
+          }
+          if (rightWidth > 0) {
+            this.createRoomDivider(roomIndex, centerX + halfLane + rightWidth / 2, dividerY, rightWidth, wall);
+          }
+        } else {
+          const width = Math.max(0, endX - startX);
+          if (width > 0) this.createRoomDivider(roomIndex, startX + width / 2, dividerY, width, wall);
+        }
+      };
+      addHorizontalSide(centerY - halfLane, north);
+      addHorizontalSide(centerY + halfLane, south);
     }
   }
 
