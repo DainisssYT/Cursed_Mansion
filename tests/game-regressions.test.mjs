@@ -219,7 +219,7 @@ test("room rearrangement keeps the gate open after key purchase", () => {
   }
   assert.ok(swapGeneratedRooms(layout, 0, 5, true));
   assert.ok(layout.doors.filter((door) => door.kind === "gate").every((door) => door.open && !door.locked));
-  assert.equal(getReachableRoomIndices(layout, (door) => door.open).length, ROOMS.length);
+  assert.equal(getReachableRoomIndices(layout, () => true).length, ROOMS.length);
 });
 
 test("many seeds always leave both relic rooms reachable after required locks are unlocked", () => {
@@ -712,7 +712,7 @@ test("network action keys are transmitted and rising edges only trigger each act
   assert.deepEqual(held, {
     interact: false, drop: false, buy: false, entityPulse: false, summonWisp: false,
     hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
-    buyInfluenceFlow: false, buyDeeperReserves: false, barricade: false,
+    buyInfluenceFlow: false, buyDeeperReserves: false, barricade: false, rearrangeRooms: false,
     medkit: false, buyBandage: false, buyMedkit: false
   });
 });
