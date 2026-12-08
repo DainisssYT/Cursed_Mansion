@@ -1,0 +1,20 @@
+# Unplanned feature notes
+
+## Seeded procedural mansion layouts
+
+**Owner-requested addition on 2026-12-08. This feature is not specified in The Mansion Development Plan v2.** Keep this note when working on the generator so the feature does not get mistaken for a milestone that the original plan already required.
+
+The mansion should be re-generated for each run from a deterministic numeric seed. The host chooses the seed in the online lobby; the exact same layout must be created by the host and every joining client. The seed must travel in the PeerJS welcome handshake, not be independently randomized by guests.
+
+The first version uses the existing 12 fixed-size room cells, but randomizes their connections and room roles. Layouts should include ordinary rooms, corridors, T-junction rooms, and at least one locked room. Doors begin closed and are opened by an Explorer interaction. The spanning-tree backbone must keep every room reachable from the entrance; the existing gate key unlocks access to the sealed wing and the special locked-room door. Both relic locations must remain reachable after required locks are unlocked.
+
+Keep the host authoritative for door opening, lock state, and any later layout changes. Snapshots may expose room/door geometry and state to both roles, but must continue to hide Explorer positions, inventory, and health from the Entity. Do not send live Explorer locations to the Entity just because it has a full overhead layout view.
+
+### Planned follow-on work for this addition
+
+- Add the Entity's timed barricade ability to temporarily block a passage, with host-side validation, cost/cooldown data, and snapshots to Explorers.
+- Add room rearrangement / room swaps. The host must choose rooms with no Explorer inside, move their contents consistently (including relics, valuables, furniture and doors), and mark stale Explorer map knowledge as unknown until revisited.
+- Consider extra room templates, dead ends, optional loops, room hazards, environmental variants, and seed copy/paste UI. Keep all relic paths solvable and avoid random generation rules that can softlock a round.
+- Add a dedicated layout validator and seed regression corpus before expanding the number of floor cells or introducing multi-floor generation.
+
+Do not turn this into a roguelite: match layout and Entity powers reset for each expedition. Keep the $0 static-hosting/P2P constraints.

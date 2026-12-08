@@ -81,3 +81,10 @@ Peer-to-peer calls may fail on restricted school, mobile, or corporate networks.
 ## Match-only Entity passive upgrades
 
 The host stores Entity passive levels in the match-scoped `EntityProgressionState`: Stronger Influence Flow (three levels) and Deeper Reserves (two levels). Their cost arrays and per-level effects are defined in `src/data/gameData.ts`. The Entity client sends only rising-edge purchase requests (`buyInfluenceFlow`, `buyDeeperReserves`); the host validates current Dread, level cap, and round state before changing progression. The host alone applies the increased Influence regeneration and cap. The Entity snapshot allowlist contains only `influenceFlowLevel` and `deeperReservesLevel` alongside the resulting Influence value/cap; Explorer snapshots never include Entity progression. Restarting a match creates a fresh progression state, so no passive level persists between matches.
+
+
+## Procedural layout and seed synchronization
+
+The optional seeded floor generator lives in `src/game/worldLayout.js`. It keeps the existing fixed-size room grid and creates a deterministic connected graph with closed doors, optional loops, corridors, T-junctions and a locked room. The online host chooses one uint32 seed in the lobby; `PeerRoom` carries that seed in the welcome handshake so every browser generates the same layout locally. The host remains authoritative for door-state changes and includes the current door list in role-filtered snapshots.
+
+The common snapshot may describe room and door layout, but the Entity snapshot must continue to exclude Explorer positions, loot, inventory, health and other Explorer-only data. Future Barricade and room-swap abilities should be host-authoritative and must never weaken that privacy boundary. See [UNPLANNED_FEATURES.md](./UNPLANNED_FEATURES.md) for the owner-requested extension that is outside Development Plan v2.

@@ -11,6 +11,10 @@ export class NetworkLobbyScene extends Phaser.Scene {
   private roomCode = "";
   private codeText!: Phaser.GameObjects.Text;
   private statusText!: Phaser.GameObjects.Text;
+  private seedText?: Phaser.GameObjects.Text;
+  private worldSeed = Math.floor(Math.random() * 0xffffffff) >>> 0;
+  private seedDigits = String(this.worldSeed);
+  private seedEditing = false;
   private networkRoom: PeerRoom | null = null;
   private joining = false;
   private launching = false;
@@ -59,6 +63,17 @@ export class NetworkLobbyScene extends Phaser.Scene {
       align: "center",
       wordWrap: { width: Math.min(this.scale.width - 48, 620) }
     }).setOrigin(0.5);
+
+    if (this.mode === "host") {
+      this.seedText = this.addReadableText(centerX, this.scale.height * 0.50, "", {
+        fontFamily: "Arial, sans-serif",
+        fontSize: "13px",
+        color: "#e5c992",
+        letterSpacing: 1
+      }).setOrigin(0.5);
+      this.updateHostSeedText();
+      this.input.keyboard?.on("keydown", this.handleHostSeedKeydown, this);
+    }
 
     this.addReadableText(centerX, this.scale.height * 0.68,
       "Peer-to-peer room · One host · Up to three Explorers", {
@@ -111,6 +126,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
       const room = await PeerRoom.createHost({
         role: "explorer",
         displayName: "Host Explorer",
+        worldSeed: this.worldSeed,
         callbacks: {
           onPlayerJoined: (player) => {
             this.pendingStart = true;
@@ -130,6 +146,8 @@ export class NetworkLobbyScene extends Phaser.Scene {
         room.close();
         return;
       }
+      // The host may have edited the seed while PeerJS was connecting.
+      room.worldSeed = this.worldSeed;
       this.networkRoom = room;
       this.roomCode = room.roomCode;
       this.codeText.setText(this.roomCode.split("").join(" "));
@@ -137,6 +155,68 @@ export class NetworkLobbyScene extends Phaser.Scene {
       if (this.pendingStart) this.startOnlineGame();
     } catch (error) {
       this.statusText.setText("Could not create a room: " + this.errorMessage(error));
+    }
+  }
+
+  private updateHostSeedText(): void {
+    if (!this.seedText?.active) return;
+    this.seedText.setText(this.seedEditing
+      ? "MAP SEED  ·  " + this.seedDigits + "_  ·  ENTER TO SAVE"
+      : "MAP SEED  ·  " + this.worldSeed + "  ·  PRESS S TO EDIT");
+  }
+
+  private handleHostSeedKeydown(event: KeyboardEvent): void {
+    if (this.mode !== "host" || this.launching) return;
+    if (!this.seedEditing) {
+      if (event.code !== "KeyS") return;
+      event.preventDefault();
+      this.seedEditing = true;
+      this.seedDigits = String(this.worldSeed);
+      this.statusText.setText("Type a number for this floor. Press ENTER to save.");
+      this.updateHostSeedText();
+      return;
+    }
+
+    if (event.code === "Enter") {
+      event.preventDefault();
+      const parsed = Number(this.seedDigits);
+      if (Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= 0xffffffff) {
+        this.worldSeed = parsed >>> 0;
+        if (this.networkRoom) this.networkRoom.worldSeed = this.worldSeed;
+        this.seedEditing = false;
+        this.updateHostSeedText();
+        this.statusText.setText("Seed saved. Share the room code when ready.");
+      } else {
+        this.statusText.setText("Use a whole number from 0 to 4294967295.");
+      }
+      return;
+    }
+
+    if (event.code === "Escape") {
+      event.preventDefault();
+      this.seedEditing = false;
+      this.seedDigits = String(this.worldSeed);
+      this.updateHostSeedText();
+      this.statusText.setText("Seed edit cancelled.");
+      return;
+    }
+
+    if (event.code === "Backspace") {
+      event.preventDefault();
+      this.seedDigits = this.seedDigits.slice(0, -1);
+      this.updateHostSeedText();
+      return;
+    }
+
+    if (/^\\d$/.test(event.key) && this.seedDigits.length < 10) {
+      event.preventDefault();
+      this.seedDigits = (this.seedDigits === "0" ? "" : this.seedDigits) + event.key;
+      const parsed = Number(this.seedDigits);
+      if (parsed <= 0xffffffff) {
+        this.worldSeed = parsed >>> 0;
+        if (this.networkRoom) this.networkRoom.worldSeed = this.worldSeed;
+      }
+      this.updateHostSeedText();
     }
   }
 
@@ -216,6 +296,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
   private handleShutdown(): void {
     this.lobbyClosed = true;
     this.input.keyboard?.off("keydown", this.handleJoinKeydown, this);
+    this.input.keyboard?.off("keydown", this.handleHostSeedKeydown, this);
     if (!this.launching) this.networkRoom?.close();
   }
 }

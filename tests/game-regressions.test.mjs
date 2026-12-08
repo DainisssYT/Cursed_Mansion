@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { ROOMS } from "../src/data/rooms.js";
-import { isValidRoomGrid, roomIndexAtPosition } from "../src/game/worldLayout.js";
+import { generateWorldLayout, getReachableRoomIndices, isValidRoomGrid, roomIndexAtPosition } from "../src/game/worldLayout.js";
 import {
   buildVisibilityPolygon,
   castRayToWall,
@@ -144,6 +144,43 @@ test("the mansion data fills a unique 4 by 3 room grid", () => {
   assert.equal(isValidRoomGrid(ROOMS, columns, rows), true);
   assert.equal(new Set(ROOMS.map((room) => room.id)).size, 12);
   assert.equal(ROOMS.filter((room) => room.wing === "Sealed Wing").length, 3);
+});
+
+test("seeded mansion layouts are deterministic and include connected room types", () => {
+  const config = {
+    columns,
+    rows,
+    roomWidth,
+    roomHeight,
+    doorWidth: 80,
+    gateColumn: columns - 1
+  };
+  const layout = generateWorldLayout(123456, ROOMS, config);
+  assert.deepEqual(generateWorldLayout(123456, ROOMS, config), layout);
+  assert.equal(layout.rooms.length, ROOMS.length);
+  assert.ok(layout.rooms.some((room) => room.type === "corridor"));
+  assert.ok(layout.rooms.some((room) => room.type === "t-junction" && room.exitCount >= 3));
+  assert.ok(layout.rooms.some((room) => room.type === "locked" && room.locked));
+  assert.ok(layout.doors.every((door) => door.open === false));
+  assert.ok(layout.doors.some((door) => door.kind === "gate" && door.locked));
+  assert.equal(layout.entranceRoomIndex, 9);
+  assert.deepEqual(getReachableRoomIndices(layout, () => true), ROOMS.map((_, index) => index));
+  assert.notDeepEqual(
+    generateWorldLayout(7654321, ROOMS, config).doors.map((door) => door.id),
+    layout.doors.map((door) => door.id)
+  );
+});
+
+test("many seeds always leave both relic rooms reachable after required locks are unlocked", () => {
+  const config = { columns, rows, roomWidth, roomHeight, gateColumn: columns - 1 };
+  for (let seed = 0; seed < 100; seed += 1) {
+    const layout = generateWorldLayout(seed, ROOMS, config);
+    const reachable = getReachableRoomIndices(layout, () => true);
+    assert.ok(reachable.includes(3), "gallery relic room must be reachable for seed " + seed);
+    assert.ok(reachable.includes(11), "chapel relic room must be reachable for seed " + seed);
+    assert.equal(reachable.length, ROOMS.length);
+    assert.ok(layout.doors.some((door) => door.kind === "gate"));
+  }
 });
 
 test("room indexing works across all rows and columns", () => {
@@ -418,6 +455,7 @@ test("PeerJS host and guest establish a room and exchange host-authoritative inp
     displayName: "Host",
     peerFactory: (id) => new FakePeer(id),
     codeFactory: () => "MANS".replace("M", "A"),
+    worldSeed: 4022026,
     callbacks: { onInput: (input) => inputs.push(input) }
   });
 
@@ -431,6 +469,8 @@ test("PeerJS host and guest establish a room and exchange host-authoritative inp
   });
 
   assert.equal(guest.localPlayer.role, ROLES.EXPLORER);
+  assert.equal(host.worldSeed, 4022026);
+  assert.equal(guest.worldSeed, 4022026);
   assert.equal(host.getPlayers().length, 2);
   assert.equal(guest.sendInput({ up: true, sprint: true }), true);
   assert.equal(inputs.length, 1);

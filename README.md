@@ -67,3 +67,8 @@ The workflow now runs actions/configure-pages before building, so missing Pages 
 **Repository plan requirement:** GitHub Free supports Pages only when the repository is public. GitHub Pro, Team, and Enterprise support Pages from private repositories. Making this repository public is not required on an eligible paid plan. Do not change visibility merely to fix the workflow unless you are comfortable publishing the source code.
 
 **Site visibility:** a GitHub Pages site published from a private repository is still public on the internet by default (private Pages publishing requires GitHub Enterprise Cloud). The game itself is intended to be public to anyone with its link.
+
+
+### Procedural mansion seeds
+
+Online hosts can change the numeric floor seed in the lobby with **S**, enter digits, then press **Enter** to save it. Guests receive the host's seed automatically and generate the same mansion. Different seeds change the door network and room types while retaining the two relic locations and a solvable route through the mansion.

@@ -61,3 +61,8 @@ The Entity gets a separate overhead scene and never receives live Explorer coord
 ## Entity passive upgrades
 
 Stronger Influence Flow costs 50 / 90 / 140 Dread and adds +1 Influence per second per level (3 levels). Deeper Reserves costs 60 / 110 Dread and adds +25 to the Influence cap per level (2 levels). These are match-only host-owned purchases; levels and resulting Influence stats are sent only in the Entity role-filtered snapshot. They reset when a new match starts.
+
+
+## Seeded mansion layouts (owner-requested extension)
+
+Each expedition may use a deterministic generated layout. The 12 existing room cells remain fixed-size for compatibility, but a host-selected seed changes their connections, room types and closed-door arrangement. Room types include normal rooms, corridors, T-junctions and locked rooms. Explorers open ordinary doors with E; the existing gate key unlocks the sealed wing and locked-room door. The connected room graph must preserve a complete route to both relic rooms after these locks are handled. This is an addition to, not a change to, Development Plan v2. Details and follow-up work are tracked in [UNPLANNED_FEATURES.md](./UNPLANNED_FEATURES.md).
