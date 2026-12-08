@@ -533,7 +533,7 @@ export class ExploreScene extends Phaser.Scene {
     this.worldLayout.rooms.forEach((room, index) => {
       const x = room.column * roomW;
       const y = room.row * roomH;
-      this.add.rectangle(
+      this.roomFloorParts[index] = this.add.rectangle(
         x + roomW / 2,
         y + roomH / 2,
         roomW - wall,
@@ -543,6 +543,9 @@ export class ExploreScene extends Phaser.Scene {
             room.type === "locked" ? 0x302b35 :
               index % 2 === 0 ? 0x38302b : 0x342d2a
       ).setDepth(0);
+      this.roomFeatureParts[index] = [];
+      this.roomFurnitureParts[index] = [];
+      this.drawRoomFeature(index);
 
       for (let plank = 0; plank < 10; plank += 1) {
         const lineY = y + 34 + plank * 25;
@@ -551,33 +554,14 @@ export class ExploreScene extends Phaser.Scene {
           .setDepth(1);
       }
 
-      if (room.type === "corridor") {
-        this.add.rectangle(x + roomW / 2, y + roomH / 2, roomW - 90, 54, 0x514238, 0.72)
-          .setStrokeStyle(2, 0x8e7155, 0.5).setDepth(2);
-      } else if (room.type === "t-junction") {
-        const path = this.add.graphics().setDepth(2);
-        path.fillStyle(0x5a493b, 0.78);
-        path.fillRoundedRect(x + roomW / 2 - 25, y + 72, 50, roomH - 105, 8);
-        path.fillRoundedRect(x + 62, y + 72, roomW - 124, 48, 8);
-      } else {
-        this.add.rectangle(
-          x + roomW / 2,
-          y + roomH / 2 + 5,
-          142,
-          92,
-          room.type === "locked" ? 0x3e3440 : index % 2 === 0 ? 0x524038 : 0x4a3c35,
-          0.84
-        ).setStrokeStyle(3, room.type === "locked" ? 0xa44646 : 0x9a7956, 0.55).setDepth(2);
-      }
-
-      this.addReadableText(x + 32, y + 28, room.name.toUpperCase(), {
+      this.roomLabelParts[index] = this.addReadableText(x + 32, y + 28, room.name.toUpperCase(), {
         fontFamily: "Georgia, serif",
         fontSize: "11px",
         color: "#b6a48c",
         letterSpacing: 1
       }).setDepth(3);
 
-      this.drawFurniture(x, y, index);
+      this.drawFurniture(x, y, index, room.id, this.roomFurnitureParts[index]);
     });
 
     // Exterior shell. The opening at the bottom aligns with the van.
@@ -661,8 +645,193 @@ export class ExploreScene extends Phaser.Scene {
     }).setOrigin(0.5).setDepth(8);
   }
 
-  private drawFurniture(roomX: number, roomY: number, roomIndex: number): void {
-    const offset = roomIndex % 3;
+  private drawRoomFeature(roomIndex: number): void {
+    const room = this.worldLayout.rooms[roomIndex];
+    if (!room) return;
+    const roomW = BALANCE.world.roomWidth;
+    const roomH = BALANCE.world.roomHeight;
+    const x = room.column * roomW;
+    const y = room.row * roomH;
+    const parts = this.roomFeatureParts[roomIndex] ?? (this.roomFeatureParts[roomIndex] = []);
+
+    if (room.type === "corridor") {
+      parts.push(
+        this.add.rectangle(x + roomW / 2, y + roomH / 2, roomW - 90, 54, 0x514238, 0.72)
+          .setStrokeStyle(2, 0x8e7155, 0.5).setDepth(2)
+      );
+    } else if (room.type === "t-junction") {
+      const path = this.add.graphics().setDepth(2);
+      path.fillStyle(0x5a493b, 0.78);
+      path.fillRoundedRect(x + roomW / 2 - 25, y + 72, 50, roomH - 105, 8);
+      path.fillRoundedRect(x + 62, y + 72, roomW - 124, 48, 8);
+      parts.push(path);
+    } else {
+      parts.push(
+        this.add.rectangle(
+          x + roomW / 2,
+          y + roomH / 2 + 5,
+          142,
+          92,
+          room.type === "locked" ? 0x3e3440 : roomIndex % 2 === 0 ? 0x524038 : 0x4a3c35,
+          0.84
+        ).setStrokeStyle(3, room.type === "locked" ? 0xa44646 : 0x9a7956, 0.55).setDepth(2)
+      );
+    }
+  }
+
+  private applyRoomPresentation(roomIndex: number): void {
+    const room = this.worldLayout.rooms[roomIndex];
+    if (!room) return;
+    this.roomFloorParts[roomIndex]?.setFillStyle(
+      room.type === "corridor" ? 0x302a29 :
+        room.type === "t-junction" ? 0x42372f :
+          room.type === "locked" ? 0x302b35 :
+            roomIndex % 2 === 0 ? 0x38302b : 0x342d2a
+    );
+    this.roomLabelParts[roomIndex]?.setText(room.name.toUpperCase());
+    for (const part of this.roomFeatureParts[roomIndex] ?? []) part.destroy();
+    this.roomFeatureParts[roomIndex] = [];
+    this.drawRoomFeature(roomIndex);
+    for (const part of this.roomFurnitureParts[roomIndex] ?? []) part.destroy();
+    this.roomFurnitureParts[roomIndex] = [];
+    this.drawFurniture(
+      room.column * BALANCE.world.roomWidth,
+      room.row * BALANCE.world.roomHeight,
+      roomIndex,
+      room.id,
+      this.roomFurnitureParts[roomIndex]
+    );
+  }
+
+  private syncLayoutDoorSprites(): void {
+    for (const part of this.doorParts.values()) {
+      const door = part.definition;
+      const barricaded = door.barricadedUntil > this.time.now;
+      const blocked = door.locked || !door.open || barricaded;
+      const body = part.sprite.body as Phaser.Physics.Arcade.StaticBody | undefined;
+      if (body) body.enable = blocked;
+      part.sprite.setVisible(blocked);
+      if (barricaded) {
+        part.sprite.setFillStyle(0x75434e).setStrokeStyle(3, 0xc98b99);
+      } else {
+        part.sprite.setFillStyle(door.kind === "gate" ? 0x765040 :
+          door.kind === "locked-room" ? 0x68434a : 0x705942)
+          .setStrokeStyle(3, door.kind === "normal" ? 0xc2a274 : 0xe0a26d);
+      }
+    }
+  }
+
+  private moveRoomLoot(firstIndex: number, secondIndex: number): void {
+    const first = this.worldLayout.rooms[firstIndex];
+    const second = this.worldLayout.rooms[secondIndex];
+    if (!first || !second) return;
+    const deltaX = (second.column - first.column) * BALANCE.world.roomWidth;
+    const deltaY = (second.row - first.row) * BALANCE.world.roomHeight;
+    for (const item of this.loot) {
+      if (item.state !== "world") continue;
+      if (item.room === firstIndex) {
+        item.x += deltaX;
+        item.y += deltaY;
+        item.room = secondIndex;
+        item.sprite.setPosition(item.sprite.x + deltaX, item.sprite.y + deltaY);
+      } else if (item.room === secondIndex) {
+        item.x -= deltaX;
+        item.y -= deltaY;
+        item.room = firstIndex;
+        item.sprite.setPosition(item.sprite.x - deltaX, item.sprite.y - deltaY);
+      }
+    }
+  }
+
+  private findFarthestUnoccupiedRoomPair(occupied: Set<number>): [number, number] | null {
+    const available = this.worldLayout.rooms
+      .map((room) => room.index)
+      .filter((index) => !occupied.has(index));
+    if (available.length < 2) return null;
+
+    const adjacency = this.worldLayout.rooms.map(() => [] as number[]);
+    for (const door of this.worldLayout.doors) {
+      adjacency[door.from]?.push(door.to);
+      adjacency[door.to]?.push(door.from);
+    }
+
+    let bestDistance = -1;
+    const bestPairs: Array<[number, number]> = [];
+    for (let a = 0; a < available.length; a += 1) {
+      const source = available[a];
+      const distances = new Map<number, number>([[source, 0]]);
+      const queue = [source];
+      for (let cursor = 0; cursor < queue.length; cursor += 1) {
+        const current = queue[cursor];
+        for (const next of adjacency[current] ?? []) {
+          if (distances.has(next)) continue;
+          distances.set(next, distances.get(current)! + 1);
+          queue.push(next);
+        }
+      }
+      for (let b = a + 1; b < available.length; b += 1) {
+        const target = available[b];
+        const distance = distances.get(target) ?? -1;
+        if (distance > bestDistance) {
+          bestDistance = distance;
+          bestPairs.length = 0;
+          bestPairs.push([source, target]);
+        } else if (distance === bestDistance) {
+          bestPairs.push([source, target]);
+        }
+      }
+    }
+    if (bestPairs.length === 0) return null;
+    return bestPairs[(this.worldLayout.seed + this.roomRearrangeCount) % bestPairs.length];
+  }
+
+  private activateEntityRoomRearrange(): void {
+    if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;
+    const now = this.time.now;
+    if (this.entityProgression.dreadEarned < BALANCE.entity.rearrangeRoomsUnlockDread) return;
+    if (now < this.nextRoomRearrangeReadyAt) return;
+    if (this.entityInfluence < BALANCE.entity.rearrangeRoomsInfluenceCost) return;
+
+    const occupied = new Set<number>();
+    const markOccupied = (x: number, y: number): void => {
+      const index = roomIndexAtPosition(
+        x, y,
+        BALANCE.world.roomWidth, BALANCE.world.roomHeight,
+        BALANCE.world.columns, BALANCE.world.rows
+      );
+      if (index !== null) occupied.add(index);
+    };
+    if (this.lifeState !== LIFE_STATES.RESPAWNING) markOccupied(this.player.x, this.player.y);
+    for (const remote of this.remotePlayers.values()) {
+      if (remote.lifeState !== LIFE_STATES.RESPAWNING) markOccupied(remote.sprite.x, remote.sprite.y);
+    }
+
+    const pair = this.findFarthestUnoccupiedRoomPair(occupied);
+    if (!pair) return;
+    const [firstIndex, secondIndex] = pair;
+    if (!swapGeneratedRooms(this.worldLayout, firstIndex, secondIndex, this.gateUnlocked)) return;
+
+    this.moveRoomLoot(firstIndex, secondIndex);
+    this.exploredRooms.delete(firstIndex);
+    this.exploredRooms.delete(secondIndex);
+    this.applyRoomPresentation(firstIndex);
+    this.applyRoomPresentation(secondIndex);
+    this.syncLayoutDoorSprites();
+    this.entityInfluence -= BALANCE.entity.rearrangeRoomsInfluenceCost;
+    this.nextRoomRearrangeReadyAt = now + BALANCE.entity.rearrangeRoomsCooldownMs;
+    this.roomRearrangeCount += 1;
+    this.refreshMap();
+    this.showMessage("The mansion shifts. Two empty rooms have traded places.", 2200);
+  }
+
+  private drawFurniture(
+    roomX: number,
+    roomY: number,
+    roomIndex: number,
+    roomId: string,
+    parts: Phaser.GameObjects.GameObject[]
+  ): void {
+    const offset = [...roomId].reduce((sum, character) => sum + character.charCodeAt(0), 0) % 3;
     const furnitureFrames = [0, 1, 2, 3, 7, 8, 9, 10, 11, 12, 13, 14];
     const spots = [
       [76, 80], [330, 84], [88, 232], [334, 230],
@@ -670,16 +839,20 @@ export class ExploreScene extends Phaser.Scene {
     ];
     spots.forEach((spot, index) => {
       const frame = furnitureFrames[(index + offset * 3) % furnitureFrames.length];
-      this.add.image(roomX + spot[0], roomY + spot[1], "interior", frame)
-        .setScale(2)
-        .setDepth(4);
+      parts.push(
+        this.add.image(roomX + spot[0], roomY + spot[1], "interior", frame)
+          .setScale(2)
+          .setDepth(4)
+      );
     });
 
     const tableX = roomX + 210;
     const tableY = roomY + 150;
-    this.add.rectangle(tableX, tableY, 70, 38, 0x5c4331).setStrokeStyle(3, 0x9c7951).setDepth(5);
-    this.add.rectangle(tableX, tableY + 21, 8, 13, 0x33271f).setDepth(4);
-    this.add.rectangle(tableX - 28, tableY + 21, 8, 13, 0x33271f).setDepth(4);
+    parts.push(
+      this.add.rectangle(tableX, tableY, 70, 38, 0x5c4331).setStrokeStyle(3, 0x9c7951).setDepth(5),
+      this.add.rectangle(tableX, tableY + 21, 8, 13, 0x33271f).setDepth(4),
+      this.add.rectangle(tableX - 28, tableY + 21, 8, 13, 0x33271f).setDepth(4)
+    );
   }
 
   private createLayoutDoor(
