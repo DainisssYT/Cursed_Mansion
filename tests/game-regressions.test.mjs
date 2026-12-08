@@ -447,7 +447,7 @@ test("network join and input messages are versioned and contain requests, not au
     sneak: false, sprint: true, interact: false, drop: true,
     flashlight: false, map: false, buy: false, entityPulse: false, summonWisp: false,
     hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
-    buyInfluenceFlow: false, buyDeeperReserves: false, barricade: false,
+    buyInfluenceFlow: false, buyDeeperReserves: false, barricade: false, rearrangeRooms: false,
     revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false
   });
   assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
@@ -703,7 +703,7 @@ test("network action keys are transmitted and rising edges only trigger each act
   assert.deepEqual(first, {
     interact: true, drop: true, buy: false, entityPulse: false, summonWisp: false,
     hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
-    buyInfluenceFlow: false, buyDeeperReserves: false, barricade: false,
+    buyInfluenceFlow: false, buyDeeperReserves: false, barricade: false, rearrangeRooms: false,
     medkit: false, buyBandage: false, buyMedkit: false
   });
   const held = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {
@@ -1719,7 +1719,7 @@ test("Entity role snapshots expose only its own Dread progression and purchased 
     sequence: 10,
     serverTime: 5000,
     remainingMs: 100_000,
-    rooms: [{ id: "gallery", name: "Gallery", row: 0, column: 3, wing: "Sealed Wing", type: "locked" }],
+    rooms: [{ id: "gallery", name: "Gallery", row: 0, column: 3, wing: "Sealed Wing", type: "locked", unfamiliar: true }],
     doors: [{ id: "door-2-3", from: 2, to: 3, orientation: "vertical", open: false, locked: true, barricadedUntil: 0, x: 1260, y: 150, width: 80 }],
     worldSeed: 4022026,
     noiseDots: [],
@@ -1735,7 +1735,8 @@ test("Entity role snapshots expose only its own Dread progression and purchased 
       deeperReservesLevel: 1,
       wispCooldownMsRemaining: 0,
       hauntedFurnitureCooldownMsRemaining: 5000,
-      barricadeCooldownMsRemaining: 12_000
+      barricadeCooldownMsRemaining: 12_000,
+      rearrangeRoomsCooldownMsRemaining: 43_000
     },
     players: [{ id: "explorer-secret", x: 123, y: 456, health: 1 }],
     gameEnded: false
@@ -1753,9 +1754,11 @@ test("Entity role snapshots expose only its own Dread progression and purchased 
     deeperReservesLevel: 1,
     wispCooldownMsRemaining: 0,
     hauntedFurnitureCooldownMsRemaining: 5000,
-    barricadeCooldownMsRemaining: 12_000
+    barricadeCooldownMsRemaining: 12_000,
+    rearrangeRoomsCooldownMsRemaining: 43_000
   });
   assert.equal(entity.rooms[0].type, "locked");
+  assert.equal(entity.rooms[0].unfamiliar, true);
   assert.equal(entity.doors[0].locked, true);
   assert.equal(entity.worldSeed, 4022026);
   assert.equal("players" in entity, false);
@@ -1798,6 +1801,8 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(actions.includes('"buyInfluenceFlow"'));
   assert.ok(actions.includes('"buyDeeperReserves"'));
   assert.ok(actions.includes('"barricade"'));
+  assert.ok(actions.includes('"rearrangeRooms"'));
+  assert.ok(protocol.includes('"rearrangeRooms"'));
   assert.equal(getPressedNetworkActions({ barricade: true }, {}).barricade, true);
   assert.equal(getPressedNetworkActions({ barricade: true }, { barricade: true }).barricade, false);
   assert.equal(getPressedNetworkActions({ rearrangeRooms: true }, {}).rearrangeRooms, true);
@@ -1818,13 +1823,21 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(scene.includes("purchaseEntityUpgradeState(this.entityProgression, key, costs[key])"));
   assert.ok(entityScene.includes("U  ·  ENTITY UPGRADES"));
   assert.ok(entityScene.includes("private requestBarricade(): void"));
+  assert.ok(entityScene.includes("private requestRearrangeRooms(): void"));
+  assert.ok(entityScene.includes("rearrangeRooms: Phaser.Input.Keyboard.KeyCodes.R"));
   assert.ok(entityScene.includes("barricade: Phaser.Input.Keyboard.KeyCodes.B"));
   assert.ok(scene.includes("private activateEntityBarricade(): void"));
+  assert.ok(scene.includes("private activateEntityRoomRearrange(): void"));
+  assert.ok(scene.includes("findFarthestUnoccupiedRoomPair(occupied)"));
+  assert.ok(scene.includes("this.exploredRooms.delete(firstIndex)"));
   assert.ok(scene.includes("private updateDoorBarricades(time: number): void"));
   assert.ok(scene.includes("BALANCE.entity.barricadeDurationMs"));
   assert.ok(gameData.includes("barricadeUnlockDread: 60"));
   assert.ok(gameData.includes("barricadeInfluenceCost: 20"));
   assert.ok(gameData.includes("barricadeCooldownMs: 25_000"));
+  assert.ok(gameData.includes("rearrangeRoomsUnlockDread: 200"));
+  assert.ok(gameData.includes("rearrangeRoomsInfluenceCost: 60"));
+  assert.ok(gameData.includes("rearrangeRoomsCooldownMs: 90_000"));
   assert.ok(scene.includes("if (pressed.barricade) this.activateEntityBarricade()"));
   assert.ok(entityScene.includes("upgradeLingeringEcho: Phaser.Input.Keyboard.KeyCodes.ONE"));
   assert.ok(entityScene.includes("upgradeInfluenceFlow: Phaser.Input.Keyboard.KeyCodes.FOUR"));
