@@ -135,7 +135,9 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
     sequence: Number.isSafeInteger(state.sequence) && state.sequence >= 0 ? state.sequence : 0,
     serverTime: Number.isFinite(state.serverTime) ? state.serverTime : 0,
     remainingMs: Number.isFinite(state.remainingMs) ? Math.max(0, state.remainingMs) : 0,
-    rooms: pickList(state.rooms, ["id", "name", "row", "column", "wing"]),
+    rooms: pickList(state.rooms, ["id", "name", "row", "column", "wing", "index", "type", "shape", "locked", "exitCount"]),
+    doors: pickList(state.doors, ["id", "from", "to", "direction", "orientation", "kind", "open", "locked", "barricadedUntil", "x", "y", "width"]),
+    worldSeed: Number.isSafeInteger(state.worldSeed) ? state.worldSeed >>> 0 : 0,
     noiseDots: pickList(state.noiseDots, ["id", "x", "y", "intensity", "expiresAt"])
   };
 

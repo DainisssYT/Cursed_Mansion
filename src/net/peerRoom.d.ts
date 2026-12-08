@@ -30,12 +30,14 @@ export interface PeerRoomOptions {
 
 export class PeerRoom {
   readonly roomCode: string;
+  worldSeed: number;
   readonly isHost: boolean;
   readonly localPlayer: PeerRoomPlayer;
 
   static createHost(options: PeerRoomOptions & {
     codeFactory?: () => string;
     attempts?: number;
+    worldSeed?: number;
   }): Promise<PeerRoom>;
 
   static join(options: PeerRoomOptions & { roomCode: string }): Promise<PeerRoom>;

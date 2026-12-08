@@ -90,6 +90,7 @@ export class PeerRoom {
   constructor(peer, options) {
     this.peer = peer;
     this.roomCode = options.roomCode;
+    this.worldSeed = Number.isSafeInteger(options.worldSeed) ? options.worldSeed >>> 0 : 0;
     this.isHost = options.isHost;
     this.localPlayer = options.localPlayer;
     this.callbacks = options.callbacks ?? {};
@@ -106,7 +107,8 @@ export class PeerRoom {
     peerFactory = defaultPeerFactory,
     codeFactory = generateRoomCode,
     attempts = DEFAULT_ROOM_ATTEMPTS,
-    callbacks = {}
+    callbacks = {},
+    worldSeed = Math.floor(Math.random() * 0xffffffff)
   }) {
     if (role !== "explorer" && role !== "entity") {
       throw new Error("Choose either the Explorer or Entity role.");
@@ -125,7 +127,13 @@ export class PeerRoom {
           role,
           displayName: String(displayName || "Host").trim().slice(0, 20) || "Host"
         };
-        const room = new PeerRoom(peer, { roomCode, isHost: true, localPlayer, callbacks });
+        const room = new PeerRoom(peer, {
+          roomCode,
+          worldSeed: Number.isSafeInteger(worldSeed) ? worldSeed >>> 0 : 0,
+          isHost: true,
+          localPlayer,
+          callbacks
+        });
         peer.on("connection", (connection) => room.acceptConnection(connection));
         peer.on("error", (error) => callbacks.onError?.(error));
         peer.on("disconnected", () => callbacks.onStatus?.("disconnected"));
@@ -185,6 +193,7 @@ export class PeerRoom {
       };
       const room = new PeerRoom(peer, {
         roomCode: code,
+        worldSeed: Number.isSafeInteger(handshake.worldSeed) ? handshake.worldSeed >>> 0 : 0,
         isHost: false,
         localPlayer,
         connection,
@@ -258,7 +267,8 @@ export class PeerRoom {
           playerId: acceptedPlayer.id,
           role: acceptedPlayer.role,
           displayName: acceptedPlayer.displayName,
-          roomCode: this.roomCode
+          roomCode: this.roomCode,
+          worldSeed: this.worldSeed
         });
         this.callbacks.onPlayerJoined?.({ ...acceptedPlayer });
         this.callbacks.onPlayersChanged?.(this.getPlayers());
