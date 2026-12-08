@@ -587,14 +587,14 @@ export class ExploreScene extends Phaser.Scene {
         const boundaryX = boundaryColumn * roomW;
         const from = row * BALANCE.world.columns + boundaryColumn - 1;
         const to = from + 1;
-        const door = doorByPair.get(from + "-" + to);
-        if (!door) {
+        const layoutDoor = doorByPair.get(from + "-" + to);
+        if (!layoutDoor) {
           this.addWall(boundaryX, roomY, wall, roomH);
           continue;
         }
         this.addWall(boundaryX, roomY, wall, (roomH - door) / 2);
         this.addWall(boundaryX, roomY + (roomH + door) / 2, wall, (roomH - door) / 2);
-        this.createLayoutDoor(door, boundaryX + wall / 2, roomY + roomH / 2, wall, door);
+        this.createLayoutDoor(layoutDoor, boundaryX + wall / 2, roomY + roomH / 2, wall, door);
       }
     }
 
@@ -603,15 +603,15 @@ export class ExploreScene extends Phaser.Scene {
       for (let column = 0; column < BALANCE.world.columns; column += 1) {
         const from = (boundaryRow - 1) * BALANCE.world.columns + column;
         const to = boundaryRow * BALANCE.world.columns + column;
-        const door = doorByPair.get(from + "-" + to);
-        if (!door) {
+        const layoutDoor = doorByPair.get(from + "-" + to);
+        if (!layoutDoor) {
           this.addWall(column * roomW, boundaryY, roomW, wall);
           continue;
         }
         const roomX = column * roomW;
         this.addWall(roomX, boundaryY, (roomW - door) / 2, wall);
         this.addWall(roomX + (roomW + door) / 2, boundaryY, (roomW - door) / 2, wall);
-        this.createLayoutDoor(door, roomX + roomW / 2, boundaryY + wall / 2, door, wall);
+        this.createLayoutDoor(layoutDoor, roomX + roomW / 2, boundaryY + wall / 2, door, wall);
       }
     }
 
@@ -682,7 +682,6 @@ export class ExploreScene extends Phaser.Scene {
     this.walls.add(sprite);
     this.doorParts.set(definition.id, { definition, sprite });
     if (definition.kind === "gate") this.gateParts.push(sprite);
-    this.add.rectangle(x, y, Math.max(width, 10), Math.max(height, 10), 0x1e1a1b, 0.25).setDepth(6);
   }
 
   private nearestClosedDoor(x: number, y: number, maxDistance = 92): LayoutDoorPart | null {
@@ -2793,6 +2792,11 @@ export class ExploreScene extends Phaser.Scene {
         line = shopPrompt + (this.carried
           ? "  ·  E deposit  ·  G drop"
           : "  ·  E van");
+      } else if (this.nearestClosedDoor(this.player.x, this.player.y, 100)) {
+        const door = this.nearestClosedDoor(this.player.x, this.player.y, 100)!;
+        line = door.definition.locked
+          ? "LOCKED DOOR  ·  Buy the gate key at the van"
+          : "E  ·  OPEN DOOR";
       } else if (this.carried) {
         line = "G drop " + this.carried.name + "  ·  Return to van  ·  H bandage";
       } else {
@@ -2809,6 +2813,11 @@ export class ExploreScene extends Phaser.Scene {
       line = this.carried
         ? "E deposit " + this.carried.name + "  ·  G drop  ·  " + shopPrompt
         : shopPrompt + "  ·  E van";
+    } else if (this.nearestClosedDoor(this.player.x, this.player.y, 100)) {
+      const door = this.nearestClosedDoor(this.player.x, this.player.y, 100)!;
+      line = door.definition.locked
+        ? "LOCKED DOOR  ·  Buy the gate key at the van"
+        : "E  ·  OPEN DOOR";
     } else if (this.carried) {
       line = "G drop " + this.carried.name + "  ·  Return to van  ·  H bandage";
     } else {
