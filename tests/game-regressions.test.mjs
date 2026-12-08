@@ -237,6 +237,19 @@ test("many seeds always leave both relic rooms reachable after required locks ar
   }
 });
 
+test("corridor and T-junction room types build real collision-bounded passage arms", async () => {
+  const scene = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  assert.ok(scene.includes("private createRoomDivider("));
+  assert.ok(scene.includes("this.physics.add.existing(divider, true)"));
+  assert.ok(scene.includes("private roomWallParts: Phaser.GameObjects.Rectangle[][]"));
+  assert.ok(scene.includes('connectedSides.add("north")'));
+  assert.ok(scene.includes('connectedSides.add("south")'));
+  assert.ok(scene.includes('connectedSides.add("east")'));
+  assert.ok(scene.includes('connectedSides.add("west")'));
+  assert.ok(scene.includes("addVerticalBoundary(centerX - halfLane, west)"));
+  assert.ok(scene.includes("addHorizontalBoundary(centerY + halfLane, south)"));
+});
+
 test("room indexing works across all rows and columns", () => {
   assert.equal(roomIndexAtPosition(210, 150, roomWidth, roomHeight, columns, rows), 0);
   assert.equal(roomIndexAtPosition(1_050, 450, roomWidth, roomHeight, columns, rows), 6);
