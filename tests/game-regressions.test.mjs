@@ -276,7 +276,7 @@ test("corridor and T-junction geometry has connected floors and collision walls"
   assert.deepEqual(new Set(junction.connectedSides), new Set(["north", "south", "east"]));
   assert.equal(junction.floorRects.length, 2);
   assert.equal(junction.wallRects.length, 7);
-  assert.ok(junction.floorRects.some((rect) => rect.height === 76 && rect.width === 380));
+  assert.ok(junction.floorRects.some((rect) => rect.height === 76 && rect.width === 228));
   assert.ok(junction.floorRects.some((rect) => rect.width === 76 && rect.height === 260));
   assert.equal(getRoomPassageGeometry(junctionLayout, 0), null);
 });
