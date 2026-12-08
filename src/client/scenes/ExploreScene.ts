@@ -148,6 +148,7 @@ export class ExploreScene extends Phaser.Scene {
   private roomFloorParts: Array<Phaser.GameObjects.Rectangle | undefined> = [];
   private roomLabelParts: Array<Phaser.GameObjects.Text | undefined> = [];
   private roomFeatureParts: Phaser.GameObjects.GameObject[][] = [];
+  private roomWallParts: Phaser.GameObjects.Rectangle[][] = [];
   private roomFurnitureParts: Phaser.GameObjects.GameObject[][] = [];
   private loot: LootObject[] = [];
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
@@ -274,6 +275,7 @@ export class ExploreScene extends Phaser.Scene {
     this.roomFloorParts = [];
     this.roomLabelParts = [];
     this.roomFeatureParts = [];
+    this.roomWallParts = [];
     this.roomFurnitureParts = [];
     this.loot = [];
     this.flashlightVisibilityPolygon = [];
@@ -544,6 +546,7 @@ export class ExploreScene extends Phaser.Scene {
               index % 2 === 0 ? 0x38302b : 0x342d2a
       ).setDepth(0);
       this.roomFeatureParts[index] = [];
+      this.roomWallParts[index] = [];
       this.roomFurnitureParts[index] = [];
       this.drawRoomFeature(index);
 
@@ -561,7 +564,9 @@ export class ExploreScene extends Phaser.Scene {
         letterSpacing: 1
       }).setDepth(3);
 
-      this.drawFurniture(x, y, room.id, this.roomFurnitureParts[index]);
+      if (room.type === "normal" || room.type === "locked") {
+        this.drawFurniture(x, y, room.id, this.roomFurnitureParts[index]);
+      }
     });
 
     // Exterior shell. The opening at the bottom aligns with the van.
@@ -650,22 +655,12 @@ export class ExploreScene extends Phaser.Scene {
     if (!room) return;
     const roomW = BALANCE.world.roomWidth;
     const roomH = BALANCE.world.roomHeight;
+    const wall = BALANCE.world.wallThickness;
     const x = room.column * roomW;
     const y = room.row * roomH;
     const parts = this.roomFeatureParts[roomIndex] ?? (this.roomFeatureParts[roomIndex] = []);
 
-    if (room.type === "corridor") {
-      parts.push(
-        this.add.rectangle(x + roomW / 2, y + roomH / 2, roomW - 90, 54, 0x514238, 0.72)
-          .setStrokeStyle(2, 0x8e7155, 0.5).setDepth(2)
-      );
-    } else if (room.type === "t-junction") {
-      const path = this.add.graphics().setDepth(2);
-      path.fillStyle(0x5a493b, 0.78);
-      path.fillRoundedRect(x + roomW / 2 - 25, y + 72, 50, roomH - 105, 8);
-      path.fillRoundedRect(x + 62, y + 72, roomW - 124, 48, 8);
-      parts.push(path);
-    } else {
+    if (room.type !== "corridor" && room.type !== "t-junction") {
       parts.push(
         this.add.rectangle(
           x + roomW / 2,
@@ -676,7 +671,82 @@ export class ExploreScene extends Phaser.Scene {
           0.84
         ).setStrokeStyle(3, room.type === "locked" ? 0xa44646 : 0x9a7956, 0.55).setDepth(2)
       );
+      return;
     }
+
+    // Corridors and T-junctions are real narrow passages. Their floor and
+    // interior collision walls follow the graph edges attached to this cell.
+    const connectedSides = new Set<string>();
+    for (const door of this.worldLayout.doors) {
+      let otherIndex: number | null = null;
+      if (door.from === roomIndex) otherIndex = door.to;
+      else if (door.to === roomIndex) otherIndex = door.from;
+      if (otherIndex === null) continue;
+      const other = this.worldLayout.rooms[otherIndex];
+      if (!other) continue;
+      if (other.column < room.column) connectedSides.add("west");
+      else if (other.column > room.column) connectedSides.add("east");
+      else if (other.row < room.row) connectedSides.add("north");
+      else if (other.row > room.row) connectedSides.add("south");
+    }
+
+    const centerX = x + roomW / 2;
+    const centerY = y + roomH / 2;
+    const laneWidth = 76;
+    const halfLane = laneWidth / 2;
+    const carpet = this.add.graphics().setDepth(2);
+    carpet.fillStyle(room.type === "corridor" ? 0x514238 : 0x5a493b, 0.82);
+
+    if (connectedSides.has("north") || connectedSides.has("south")) {
+      carpet.fillRoundedRect(centerX - halfLane, y + wall, laneWidth, roomH - wall * 2, 6);
+    }
+    if (connectedSides.has("west")) {
+      carpet.fillRoundedRect(x + wall, centerY - halfLane, centerX - halfLane - (x + wall), laneWidth, 6);
+    }
+    if (connectedSides.has("east")) {
+      carpet.fillRoundedRect(centerX + halfLane, centerY - halfLane,
+        x + roomW - wall - (centerX + halfLane), laneWidth, 6);
+    }
+    parts.push(carpet);
+
+    const north = connectedSides.has("north");
+    const south = connectedSides.has("south");
+    const west = connectedSides.has("west");
+    const east = connectedSides.has("east");
+
+    if (north || south) {
+      const startY = north ? y + wall : centerY + halfLane;
+      const endY = south ? y + roomH - wall : centerY - halfLane;
+      const height = Math.max(0, endY - startY);
+      if (height > 0) {
+        this.createRoomDivider(roomIndex, centerX - halfLane, startY + height / 2, wall, height);
+        this.createRoomDivider(roomIndex, centerX + halfLane, startY + height / 2, wall, height);
+      }
+    }
+    if (west || east) {
+      const startX = west ? x + wall : centerX + halfLane;
+      const endX = east ? x + roomW - wall : centerX - halfLane;
+      const width = Math.max(0, endX - startX);
+      if (width > 0) {
+        this.createRoomDivider(roomIndex, startX + width / 2, centerY - halfLane, width, wall);
+        this.createRoomDivider(roomIndex, startX + width / 2, centerY + halfLane, width, wall);
+      }
+    }
+  }
+
+  private createRoomDivider(
+    roomIndex: number,
+    centerX: number,
+    centerY: number,
+    width: number,
+    height: number
+  ): void {
+    const divider = this.add.rectangle(centerX, centerY, width, height, 0x55474a)
+      .setStrokeStyle(2, 0x2a252b)
+      .setDepth(10);
+    this.physics.add.existing(divider, true);
+    this.walls.add(divider);
+    (this.roomWallParts[roomIndex] ?? (this.roomWallParts[roomIndex] = [])).push(divider);
   }
 
   private applyRoomPresentation(roomIndex: number): void {
@@ -689,17 +759,23 @@ export class ExploreScene extends Phaser.Scene {
             roomIndex % 2 === 0 ? 0x38302b : 0x342d2a
     );
     this.roomLabelParts[roomIndex]?.setText(room.name.toUpperCase());
+    for (const divider of this.roomWallParts[roomIndex] ?? []) {
+      this.walls.remove(divider, true, true);
+    }
+    this.roomWallParts[roomIndex] = [];
     for (const part of this.roomFeatureParts[roomIndex] ?? []) part.destroy();
     this.roomFeatureParts[roomIndex] = [];
     this.drawRoomFeature(roomIndex);
     for (const part of this.roomFurnitureParts[roomIndex] ?? []) part.destroy();
     this.roomFurnitureParts[roomIndex] = [];
-    this.drawFurniture(
-      room.column * BALANCE.world.roomWidth,
-      room.row * BALANCE.world.roomHeight,
-      room.id,
-      this.roomFurnitureParts[roomIndex]
-    );
+    if (room.type === "normal" || room.type === "locked") {
+      this.drawFurniture(
+        room.column * BALANCE.world.roomWidth,
+        room.row * BALANCE.world.roomHeight,
+        room.id,
+        this.roomFurnitureParts[roomIndex]
+      );
+    }
   }
 
   private syncLayoutDoorSprites(): void {
