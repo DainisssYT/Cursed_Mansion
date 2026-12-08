@@ -21,6 +21,26 @@ interface EntitySignal {
   expiresAt: number;
 }
 
+interface EntityMapRoom {
+  id: string;
+  name: string;
+  column: number;
+  row: number;
+  type: string;
+}
+
+interface EntityMapDoor {
+  id: string;
+  from: number;
+  to: number;
+  orientation: "vertical" | "horizontal";
+  open: boolean;
+  locked: boolean;
+  x: number;
+  y: number;
+  width: number;
+}
+
 export class EntityScene extends Phaser.Scene {
   private networkRoom: PeerRoom | null = null;
   private roomCode = "";
@@ -46,6 +66,9 @@ export class EntityScene extends Phaser.Scene {
   private upgradePanelOpen = false;
   private statusText!: Phaser.GameObjects.Text;
   private roomLabels: Phaser.GameObjects.Text[] = [];
+  private worldRooms: EntityMapRoom[] = ROOMS.map((room) => ({ ...room, type: "normal" }));
+  private worldDoors: EntityMapDoor[] = [];
+  private layoutSignature = "";
   private noiseDots: EntitySignal[] = [];
   private temporarySpots: EntitySignal[] = [];
   private influence: number = BALANCE.entity.startingInfluence;
@@ -106,6 +129,9 @@ export class EntityScene extends Phaser.Scene {
     // Entity clients may reuse this Phaser Scene for a later room. Never
     // carry spendable Dread, owned match upgrades, or old signal markers forward.
     this.snapshotSequence = 0;
+    this.worldRooms = ROOMS.map((room) => ({ ...room, type: "normal" }));
+    this.worldDoors = [];
+    this.layoutSignature = "";
     this.influence = BALANCE.entity.startingInfluence;
     this.influenceCap = BALANCE.entity.influenceCap;
     this.dread = 0;
@@ -313,6 +339,47 @@ export class EntityScene extends Phaser.Scene {
       ? Math.max(0, Number(snapshot.remainingMs))
       : this.remainingMs;
 
+    if (Array.isArray(snapshot.rooms) && Array.isArray(snapshot.doors)) {
+      const nextRooms = snapshot.rooms.flatMap((record) => {
+        if (!record || typeof record !== "object") return [];
+        const room = record as Record<string, unknown>;
+        if (typeof room.id !== "string" || typeof room.name !== "string" ||
+          !Number.isInteger(room.column) || !Number.isInteger(room.row)) return [];
+        return [{
+          id: room.id,
+          name: room.name,
+          column: Number(room.column),
+          row: Number(room.row),
+          type: typeof room.type === "string" ? room.type : "normal"
+        }];
+      });
+      const nextDoors = snapshot.doors.flatMap((record) => {
+        if (!record || typeof record !== "object") return [];
+        const door = record as Record<string, unknown>;
+        if (typeof door.id !== "string" || !Number.isInteger(door.from) || !Number.isInteger(door.to) ||
+          (door.orientation !== "vertical" && door.orientation !== "horizontal") ||
+          !Number.isFinite(door.x) || !Number.isFinite(door.y) || !Number.isFinite(door.width)) return [];
+        return [{
+          id: door.id,
+          from: Number(door.from),
+          to: Number(door.to),
+          orientation: door.orientation,
+          open: door.open === true,
+          locked: door.locked === true,
+          x: Number(door.x),
+          y: Number(door.y),
+          width: Number(door.width)
+        }];
+      });
+      const signature = JSON.stringify([nextRooms, nextDoors]);
+      if (nextRooms.length === ROOMS.length && signature !== this.layoutSignature) {
+        this.worldRooms = nextRooms;
+        this.worldDoors = nextDoors;
+        this.layoutSignature = signature;
+        this.layoutUi(this.scale.width, this.scale.height);
+      }
+    }
+
     const convertSignals = (records: unknown): EntitySignal[] => {
       if (!Array.isArray(records)) return [];
       return records.flatMap((record) => {
@@ -405,17 +472,33 @@ export class EntityScene extends Phaser.Scene {
       const y = this.mapY + room.row * BALANCE.world.roomHeight * this.scaleY;
       const roomWidth = BALANCE.world.roomWidth * this.scaleX;
       const roomHeight = BALANCE.world.roomHeight * this.scaleY;
-      this.mapPanel.fillStyle(room.row === 2 ? 0x40393b : 0x383c43, 1);
+      const roomColor = room.type === "corridor" ? 0x514a48 :
+        room.type === "t-junction" ? 0x66513d :
+          room.type === "locked" ? 0x633f49 :
+            room.row === 2 ? 0x40393b : 0x383c43;
+      this.mapPanel.fillStyle(roomColor, 1);
       this.mapPanel.fillRect(x + 4, y + 4, roomWidth - 8, roomHeight - 8);
       this.mapPanel.lineStyle(1, 0x7d7468, 0.9);
       this.mapPanel.strokeRect(x + 4, y + 4, roomWidth - 8, roomHeight - 8);
     }
 
+    for (const door of this.worldDoors) {
+      const x = this.mapX + door.x * this.scaleX;
+      const y = this.mapY + door.y * this.scaleY;
+      this.mapPanel.fillStyle(door.locked ? 0xb34f4f : door.open ? 0x6da979 : 0xd4b477, 1);
+      if (door.orientation === "vertical") {
+        this.mapPanel.fillRect(x - 2, y - (door.width * this.scaleY) / 2, 4, door.width * this.scaleY);
+      } else {
+        this.mapPanel.fillRect(x - (door.width * this.scaleX) / 2, y - 2, door.width * this.scaleX, 4);
+      }
+    }
+
     for (const label of this.roomLabels) label.destroy();
-    this.roomLabels = ROOMS.map((room) => {
+    this.roomLabels = this.worldRooms.map((room) => {
       const x = this.mapX + (room.column + 0.5) * BALANCE.world.roomWidth * this.scaleX;
       const y = this.mapY + (room.row + 0.5) * BALANCE.world.roomHeight * this.scaleY;
-      return this.addReadableText(x, y, room.name.toUpperCase(), {
+      const roomKind = room.type === "normal" ? "" : "\\n" + room.type.toUpperCase();
+      return this.addReadableText(x, y, room.name.toUpperCase() + roomKind, {
         fontFamily: "Arial, sans-serif",
         fontSize: Math.max(8, Math.min(13, mapWidth / 80)) + "px",
         color: "#c6bdad",

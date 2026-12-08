@@ -212,10 +212,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
       event.preventDefault();
       this.seedDigits = (this.seedDigits === "0" ? "" : this.seedDigits) + event.key;
       const parsed = Number(this.seedDigits);
-      if (parsed <= 0xffffffff) {
-        this.worldSeed = parsed >>> 0;
-        if (this.networkRoom) this.networkRoom.worldSeed = this.worldSeed;
-      }
+      if (parsed <= 0xffffffff) this.worldSeed = parsed >>> 0;
       this.updateHostSeedText();
     }
   }

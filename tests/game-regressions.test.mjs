@@ -488,7 +488,9 @@ test("PeerJS host and guest establish a room and exchange host-authoritative inp
     sequence: 1,
     serverTime: 100,
     remainingMs: 200_000,
-    rooms: [],
+    rooms: [{ id: "foyer", name: "Entrance Hall", column: 0, row: 0, type: "t-junction" }],
+    doors: [{ id: "door-0-1", from: 0, to: 1, orientation: "vertical", open: true, locked: false, x: 420, y: 150 }],
+    worldSeed: 4022026,
     players: [
       { id: host.localPlayer.id, name: "Host", x: 100, y: 120, health: 100 },
       { id: guest.localPlayer.id, name: "Guest", x: 140, y: 120, health: 100 }
@@ -498,6 +500,9 @@ test("PeerJS host and guest establish a room and exchange host-authoritative inp
   assert.equal(host.broadcastSnapshot(state), 1);
   assert.equal(snapshots.length, 1);
   assert.equal(snapshots[0].players.length, 2);
+  assert.equal(snapshots[0].worldSeed, 4022026);
+  assert.equal(snapshots[0].rooms[0].type, "t-junction");
+  assert.equal(snapshots[0].doors[0].open, true);
 
   guest.close();
   assert.equal(host.getPlayers().length, 1);
