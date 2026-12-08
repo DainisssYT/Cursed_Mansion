@@ -159,7 +159,8 @@ test("seeded mansion layouts are deterministic and include connected room types"
   assert.deepEqual(generateWorldLayout(123456, ROOMS, config), layout);
   assert.equal(layout.rooms.length, ROOMS.length);
   assert.ok(layout.rooms.some((room) => room.type === "corridor"));
-  assert.ok(layout.rooms.some((room) => room.type === "t-junction" && room.exitCount >= 3));
+  assert.ok(layout.rooms.some((room) => room.type === "t-junction" && room.exitCount === 3));
+  assert.ok(layout.rooms.filter((room) => room.type === "corridor").every((room) => room.exitCount === 2));
   assert.ok(layout.rooms.some((room) => room.type === "locked" && room.locked));
   assert.ok(layout.doors.every((door) => door.open === false));
   assert.ok(layout.doors.some((door) => door.kind === "gate" && door.locked));
@@ -229,6 +230,8 @@ test("many seeds always leave both relic rooms reachable after required locks ar
   const config = { columns, rows, roomWidth, roomHeight, gateColumn: columns - 1 };
   for (let seed = 0; seed < 100; seed += 1) {
     const layout = generateWorldLayout(seed, ROOMS, config);
+    assert.ok(layout.rooms.some((room) => room.type === "t-junction" && room.exitCount === 3), "seed " + seed + " has a true T-junction");
+    assert.ok(layout.rooms.filter((room) => room.type === "corridor").every((room) => room.exitCount === 2), "seed " + seed + " has only two-exit corridors");
     const reachable = getReachableRoomIndices(layout, () => true);
     assert.ok(reachable.includes(3), "gallery relic room must be reachable for seed " + seed);
     assert.ok(reachable.includes(11), "chapel relic room must be reachable for seed " + seed);
