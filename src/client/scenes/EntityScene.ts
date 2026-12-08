@@ -60,6 +60,7 @@ export class EntityScene extends Phaser.Scene {
   private wispText!: Phaser.GameObjects.Text;
   private hauntText!: Phaser.GameObjects.Text;
   private barricadeText!: Phaser.GameObjects.Text;
+  private rearrangeRoomsText!: Phaser.GameObjects.Text;
   private upgradeToggleText!: Phaser.GameObjects.Text;
   private upgradeTitle!: Phaser.GameObjects.Text;
   private upgradePanel!: Phaser.GameObjects.Graphics;
@@ -86,6 +87,7 @@ export class EntityScene extends Phaser.Scene {
   private wispCooldownMsRemaining = 0;
   private hauntedFurnitureCooldownMsRemaining = 0;
   private barricadeCooldownMsRemaining = 0;
+  private rearrangeRoomsCooldownMsRemaining = 0;
   private remainingMs = BALANCE.round.durationSeconds * 1000;
   private snapshotSequence = 0;
   private mapX = 0;
@@ -144,6 +146,7 @@ export class EntityScene extends Phaser.Scene {
     this.wispCooldownMsRemaining = 0;
     this.hauntedFurnitureCooldownMsRemaining = 0;
     this.barricadeCooldownMsRemaining = 0;
+    this.rearrangeRoomsCooldownMsRemaining = 0;
     this.noiseDots = [];
     this.temporarySpots = [];
     this.remainingMs = BALANCE.round.durationSeconds * 1000;
@@ -241,6 +244,15 @@ export class EntityScene extends Phaser.Scene {
       letterSpacing: 1
     }).setOrigin(1, 0).setScrollFactor(0).setDepth(41).setInteractive({ useHandCursor: true });
 
+    this.rearrangeRoomsText = this.addReadableText(0, 0, "R  ·  REARRANGE ROOMS  ·  60 INFLUENCE / 200 DREAD", {
+      fontFamily: "Arial, sans-serif",
+      fontSize: "11px",
+      color: "#e5d6ef",
+      backgroundColor: "#3d344e",
+      padding: { x: 12, y: 8 },
+      letterSpacing: 1
+    }).setOrigin(1, 0).setScrollFactor(0).setDepth(41).setInteractive({ useHandCursor: true });
+
     this.upgradeToggleText = this.addReadableText(0, 0, "U  ·  ENTITY UPGRADES", {
       fontFamily: "Arial, sans-serif",
       fontSize: "11px",
@@ -284,11 +296,13 @@ export class EntityScene extends Phaser.Scene {
     this.wispText.on("pointerdown", () => this.requestSummonWisp());
     this.hauntText.on("pointerdown", () => this.requestHauntedFurniture());
     this.barricadeText.on("pointerdown", () => this.requestBarricade());
+    this.rearrangeRoomsText.on("pointerdown", () => this.requestRearrangeRooms());
     this.keys = this.input.keyboard!.addKeys({
       pulse: Phaser.Input.Keyboard.KeyCodes.SPACE,
       summon: Phaser.Input.Keyboard.KeyCodes.Q,
       haunt: Phaser.Input.Keyboard.KeyCodes.F,
       barricade: Phaser.Input.Keyboard.KeyCodes.B,
+      rearrangeRooms: Phaser.Input.Keyboard.KeyCodes.R,
       shop: Phaser.Input.Keyboard.KeyCodes.U,
       upgradeLingeringEcho: Phaser.Input.Keyboard.KeyCodes.ONE,
       upgradeWispHaste: Phaser.Input.Keyboard.KeyCodes.TWO,
@@ -331,6 +345,7 @@ export class EntityScene extends Phaser.Scene {
       summonWisp: this.keys.summon.isDown,
       hauntFurniture: this.keys.haunt.isDown,
       barricade: this.keys.barricade.isDown,
+      rearrangeRooms: this.keys.rearrangeRooms.isDown,
       buyLingeringEcho: Phaser.Input.Keyboard.JustDown(this.keys.upgradeLingeringEcho),
       buyWispHaste: Phaser.Input.Keyboard.JustDown(this.keys.upgradeWispHaste),
       buyHauntReach: Phaser.Input.Keyboard.JustDown(this.keys.upgradeHauntReach),
@@ -445,6 +460,9 @@ export class EntityScene extends Phaser.Scene {
       if (Number.isFinite(resources.barricadeCooldownMsRemaining)) {
         this.barricadeCooldownMsRemaining = Math.max(0, Number(resources.barricadeCooldownMsRemaining));
       }
+      if (Number.isFinite(resources.rearrangeRoomsCooldownMsRemaining)) {
+        this.rearrangeRoomsCooldownMsRemaining = Math.max(0, Number(resources.rearrangeRoomsCooldownMsRemaining));
+      }
     }
 
     if (this.remainingMs <= 0 || snapshot.gameEnded === true) this.expeditionEnded = true;
@@ -551,6 +569,7 @@ export class EntityScene extends Phaser.Scene {
     this.upgradeToggleText.setPosition(22, height - 154);
     this.hauntText.setPosition(width - 22, height - 134);
     this.barricadeText.setPosition(width - 22, height - 180);
+    this.rearrangeRoomsText.setPosition(width - 22, height - 226);
     this.abilityText.setPosition(width - 22, height - 88);
     this.wispText.setPosition(width - 22, height - 42);
     this.statusText.setPosition(22, height - 112);
@@ -629,6 +648,16 @@ export class EntityScene extends Phaser.Scene {
       this.barricadeText.setText("B  ·  NEEDS  " + BALANCE.entity.barricadeInfluenceCost + " INFLUENCE");
     } else {
       this.barricadeText.setText("B  ·  BARRICADE OPEN DOOR  ·  " + BALANCE.entity.barricadeInfluenceCost + " INFLUENCE");
+    }
+
+    if (this.dreadEarned < BALANCE.entity.rearrangeRoomsUnlockDread) {
+      this.rearrangeRoomsText.setText("R  ·  REARRANGE LOCKED  ·  " + BALANCE.entity.rearrangeRoomsUnlockDread + " DREAD");
+    } else if (this.rearrangeRoomsCooldownMsRemaining > 0) {
+      this.rearrangeRoomsText.setText("REARRANGE COOLDOWN  ·  " + Math.ceil(this.rearrangeRoomsCooldownMsRemaining / 1000) + "s");
+    } else if (this.influence < BALANCE.entity.rearrangeRoomsInfluenceCost) {
+      this.rearrangeRoomsText.setText("R  ·  NEEDS  " + BALANCE.entity.rearrangeRoomsInfluenceCost + " INFLUENCE");
+    } else {
+      this.rearrangeRoomsText.setText("R  ·  REARRANGE ROOMS  ·  " + BALANCE.entity.rearrangeRoomsInfluenceCost + " INFLUENCE");
     }
 
     if (this.dreadEarned < BALANCE.entity.hauntedFurnitureUnlockDread) {
@@ -735,6 +764,24 @@ export class EntityScene extends Phaser.Scene {
     }
     this.networkRoom.sendInput({ barricade: true });
     this.statusText.setText("Barricade requested. An open, unoccupied passage near the latest noise will be blocked for 12 seconds.");
+  }
+
+  private requestRearrangeRooms(): void {
+    if (!this.networkRoom || this.leaving || this.expeditionEnded) return;
+    if (this.dreadEarned < BALANCE.entity.rearrangeRoomsUnlockDread) {
+      this.statusText.setText("Rearrange Rooms unlocks at " + BALANCE.entity.rearrangeRoomsUnlockDread + " lifetime Dread.");
+      return;
+    }
+    if (this.rearrangeRoomsCooldownMsRemaining > 0) {
+      this.statusText.setText("Room rearrangement cooldown: " + Math.ceil(this.rearrangeRoomsCooldownMsRemaining / 1000) + " seconds.");
+      return;
+    }
+    if (this.influence < BALANCE.entity.rearrangeRoomsInfluenceCost) {
+      this.statusText.setText("Rearrange Rooms requires " + BALANCE.entity.rearrangeRoomsInfluenceCost + " Influence.");
+      return;
+    }
+    this.networkRoom.sendInput({ rearrangeRooms: true });
+    this.statusText.setText("Rearrangement requested. The host will swap two rooms that contain no Explorers.");
   }
 
   private setUpgradePanelOpen(open: boolean): void {
