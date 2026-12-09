@@ -471,111 +471,88 @@ export class EntityScene extends Phaser.Scene {
   }
 
   private layoutUi(width: number, height: number): void {
-    this.roomText.setPosition(width - 22, 20);
-    this.timeText.setPosition(width - 22, 48);
-
-    const top = 88;
-    const bottom = 170;
+    this.roomText.setPosition(width - 22, 16);
+    this.timeText.setPosition(width - 22, 42);
+    const compact = width < 560;
+    const columns = compact ? 2 : 3;
+    const buttonHeight = compact ? 38 : 36;
+    const gapY = 6, gapX = 8;
+    const rows = Math.ceil(6 / columns);
+    const dockHeight = rows * buttonHeight + (rows - 1) * gapY;
+    const panelHeight = 72, top = 102, panelY = height - 80;
     const availableWidth = Math.max(180, width - 48);
-    const availableHeight = Math.max(150, height - top - bottom);
-    const worldAspect = this.worldWidth / this.worldHeight;
-
+    const availableHeight = Math.max(0, panelY - dockHeight - 22 - top);
+    const aspect = this.worldWidth / this.worldHeight;
     let mapWidth = Math.min(availableWidth, 1120);
-    let mapHeight = mapWidth / worldAspect;
-    if (mapHeight > availableHeight) {
-      mapHeight = availableHeight;
-      mapWidth = mapHeight * worldAspect;
-    }
-
-    this.mapWidth = mapWidth;
-    this.mapHeight = mapHeight;
+    let mapHeight = mapWidth / aspect;
+    if (mapHeight > availableHeight) { mapHeight = availableHeight; mapWidth = mapHeight * aspect; }
+    this.mapWidth = mapWidth; this.mapHeight = mapHeight;
     this.mapX = (width - mapWidth) / 2;
     this.mapY = top + (availableHeight - mapHeight) / 2;
-    this.scaleX = mapWidth / this.worldWidth;
-    this.scaleY = mapHeight / this.worldHeight;
+    this.scaleX = mapWidth / this.worldWidth; this.scaleY = mapHeight / this.worldHeight;
 
     this.mapPanel.clear();
     this.mapPanel.fillStyle(0x171a20, 1);
     this.mapPanel.fillRoundedRect(this.mapX - 8, this.mapY - 8, mapWidth + 16, mapHeight + 16, 8);
     this.mapPanel.lineStyle(2, 0x766957, 0.9);
     this.mapPanel.strokeRoundedRect(this.mapX - 8, this.mapY - 8, mapWidth + 16, mapHeight + 16, 8);
-
     const floorHeight = BALANCE.world.rows * BALANCE.world.roomHeight;
     this.mapPanel.fillStyle(0x272a31, 1);
     this.mapPanel.fillRect(this.mapX, this.mapY, mapWidth, floorHeight * this.scaleY);
     this.mapPanel.fillStyle(0x302a2a, 1);
     this.mapPanel.fillRect(this.mapX, this.mapY + floorHeight * this.scaleY, mapWidth, BALANCE.world.outsideHeight * this.scaleY);
-
     for (const room of this.worldRooms) {
-      const x = this.mapX + room.column * BALANCE.world.roomWidth * this.scaleX;
-      const y = this.mapY + room.row * BALANCE.world.roomHeight * this.scaleY;
-      const roomWidth = BALANCE.world.roomWidth * this.scaleX;
-      const roomHeight = BALANCE.world.roomHeight * this.scaleY;
-      const roomColor = room.type === "corridor" ? 0x514a48 :
+      const px = this.mapX + room.column * BALANCE.world.roomWidth * this.scaleX;
+      const py = this.mapY + room.row * BALANCE.world.roomHeight * this.scaleY;
+      const rw = BALANCE.world.roomWidth * this.scaleX, rh = BALANCE.world.roomHeight * this.scaleY;
+      const color = room.type === "corridor" ? 0x514a48 :
         room.type === "t-junction" ? 0x66513d :
-          room.type === "locked" ? 0x633f49 :
-            room.row === 2 ? 0x40393b : 0x383c43;
-      this.mapPanel.fillStyle(roomColor, 1);
-      this.mapPanel.fillRect(x + 4, y + 4, roomWidth - 8, roomHeight - 8);
-      this.mapPanel.lineStyle(1, 0x7d7468, 0.9);
-      this.mapPanel.strokeRect(x + 4, y + 4, roomWidth - 8, roomHeight - 8);
+          room.type === "locked" ? 0x633f49 : room.row === 2 ? 0x40393b : 0x383c43;
+      this.mapPanel.fillStyle(color, 1); this.mapPanel.fillRect(px + 4, py + 4, rw - 8, rh - 8);
+      this.mapPanel.lineStyle(1, 0x7d7468, 0.9); this.mapPanel.strokeRect(px + 4, py + 4, rw - 8, rh - 8);
     }
-
     for (const door of this.worldDoors) {
-      const x = this.mapX + door.x * this.scaleX;
-      const y = this.mapY + door.y * this.scaleY;
-      this.mapPanel.fillStyle(
-        door.barricaded ? 0x9b6fc4 : door.locked ? 0xb34f4f : door.open ? 0x6da979 : 0xd4b477,
-        1
-      );
-      if (door.orientation === "vertical") {
-        this.mapPanel.fillRect(x - 2, y - (door.width * this.scaleY) / 2, 4, door.width * this.scaleY);
-      } else {
-        this.mapPanel.fillRect(x - (door.width * this.scaleX) / 2, y - 2, door.width * this.scaleX, 4);
-      }
+      const px = this.mapX + door.x * this.scaleX, py = this.mapY + door.y * this.scaleY;
+      this.mapPanel.fillStyle(door.barricaded ? 0x9b6fc4 : door.locked ? 0xb34f4f : door.open ? 0x6da979 : 0xd4b477, 1);
+      if (door.orientation === "vertical") this.mapPanel.fillRect(px - 2, py - (door.width * this.scaleY) / 2, 4, door.width * this.scaleY);
+      else this.mapPanel.fillRect(px - (door.width * this.scaleX) / 2, py - 2, door.width * this.scaleX, 4);
     }
-
     for (const label of this.roomLabels) label.destroy();
     this.roomLabels = this.worldRooms.map((room) => {
-      const x = this.mapX + (room.column + 0.5) * BALANCE.world.roomWidth * this.scaleX;
-      const y = this.mapY + (room.row + 0.5) * BALANCE.world.roomHeight * this.scaleY;
-      const roomKind = room.type === "normal" ? "" : "\n" + room.type.toUpperCase();
-      return this.addReadableText(x, y, room.name.toUpperCase() + roomKind, {
-        fontFamily: "Arial, sans-serif",
-        fontSize: Math.max(8, Math.min(13, mapWidth / 80)) + "px",
-        color: "#c6bdad",
-        align: "center",
+      const px = this.mapX + (room.column + 0.5) * BALANCE.world.roomWidth * this.scaleX;
+      const py = this.mapY + (room.row + 0.5) * BALANCE.world.roomHeight * this.scaleY;
+      const kind = room.type === "normal" ? "" : "\n" + room.type.toUpperCase();
+      return this.addReadableText(px, py, room.name.toUpperCase() + kind, {
+        fontFamily: "Arial, sans-serif", fontSize: Math.max(8, Math.min(13, mapWidth / 80)) + "px",
+        color: "#c6bdad", align: "center",
         wordWrap: { width: BALANCE.world.roomWidth * this.scaleX - 18 }
       }).setOrigin(0.5).setScrollFactor(0).setDepth(12);
     });
-
-    const vanX = this.mapX + (BALANCE.world.roomWidth * 1.5) * this.scaleX;
+    const vanX = this.mapX + BALANCE.world.roomWidth * 1.5 * this.scaleX;
     const vanY = this.mapY + (floorHeight + BALANCE.world.outsideHeight * 0.5) * this.scaleY;
-    this.mapPanel.fillStyle(0xa48660, 1);
-    this.mapPanel.fillRoundedRect(vanX - 12, vanY - 7, 24, 14, 3);
+    this.mapPanel.fillStyle(0xa48660, 1); this.mapPanel.fillRoundedRect(vanX - 12, vanY - 7, 24, 14, 3);
 
-    // Keep the bottom-left resource panel clear of the stacked ability buttons.
-    const panelWidth = Math.min(width < 960 ? 220 : 520, width - 44);
-    const panelX = 22;
-    const panelY = height - 90;
-    this.resourcePanel.clear();
-    this.resourcePanel.fillStyle(0x17151a, 0.96);
-    this.resourcePanel.fillRoundedRect(panelX, panelY, panelWidth, 68, 8);
-    this.resourcePanel.lineStyle(1, 0x826b63, 0.75);
-    this.resourcePanel.strokeRoundedRect(panelX, panelY, panelWidth, 68, 8);
+    const panelWidth = Math.min(compact ? 340 : 520, width - 44), panelX = 22;
+    this.resourcePanel.clear(); this.resourcePanel.fillStyle(0x17151a, 0.97);
+    this.resourcePanel.fillRoundedRect(panelX, panelY, panelWidth, panelHeight, 8);
+    this.resourcePanel.lineStyle(1, 0x826b63, 0.78);
+    this.resourcePanel.strokeRoundedRect(panelX, panelY, panelWidth, panelHeight, 8);
+    this.influenceText.setPosition(panelX + 14, panelY + 7);
+    this.dreadText.setPosition(panelX + 14, panelY + 28);
+    this.titleText.setPosition(22, 14); this.infoText.setPosition(22, 47);
+    this.statusText.setPosition(22, 70).setWordWrapWidth(Math.max(180, width - 44));
 
-    this.influenceText.setPosition(panelX + 14, panelY + 9);
-    this.dreadText.setPosition(panelX + 14, panelY + 37);
-    this.upgradeToggleText.setPosition(22, height - 154);
-    this.hauntText.setPosition(width - 22, height - 134);
-    this.barricadeText.setPosition(width - 22, height - 180);
-    this.rearrangeRoomsText.setPosition(width - 22, height - 226);
-    this.abilityText.setPosition(width - 22, height - 88);
-    this.wispText.setPosition(width - 22, height - 42);
-    this.statusText.setPosition(22, height - 112);
-    this.infoText.setPosition(22, 50);
-    this.titleText.setPosition(22, 16);
-    this.drawResourceBar(panelX + 150, panelY + 16, Math.max(40, panelWidth - 330));
+    const buttons = [this.abilityText, this.wispText, this.hauntText, this.barricadeText, this.rearrangeRoomsText, this.upgradeToggleText];
+    const buttonWidth = (width - 44 - (columns - 1) * gapX) / columns;
+    const dockTop = panelY - 8 - dockHeight;
+    buttons.forEach((button, index) => {
+      const row = Math.floor(index / columns), column = index % columns;
+      button.setOrigin(0, 0)
+        .setPosition(22 + column * (buttonWidth + gapX), dockTop + row * (buttonHeight + gapY))
+        .setFontSize(compact ? 9 : 10).setFixedSize(buttonWidth, buttonHeight)
+        .setWordWrapWidth(Math.max(90, buttonWidth - 18)).setAlign("center");
+    });
+    this.drawResourceBar(panelX + 14, panelY + 51, Math.max(50, panelWidth - 28));
     this.layoutUpgradePanel(width, height);
   }
 
@@ -791,27 +768,53 @@ export class EntityScene extends Phaser.Scene {
 
   private layoutUpgradePanel(width: number, height: number): void {
     if (!this.upgradePanel || !this.upgradeTitle || !this.upgradeToggleText) return;
-    const panelWidth = Math.min(440, width - 44);
-    const panelX = 22;
-    const panelY = Math.max(70, height - 390);
-    const panelHeight = 204;
-
+    const compact = width < 560;
+    const panelWidth = Math.min(compact ? width - 28 : 440, width - 44);
+    const panelX = (width - panelWidth) / 2;
+    const panelHeight = compact ? 258 : 232;
+    const panelY = Math.max(78, Math.min((height - panelHeight) / 2 - 12, height - panelHeight - 14));
+    const rowHeight = compact ? 39 : 36;
     this.upgradePanel.clear();
     this.upgradePanel.setVisible(this.upgradePanelOpen);
-    this.upgradeTitle.setVisible(this.upgradePanelOpen);
-    this.upgradeTitle.setPosition(panelX + 14, panelY + 10);
-
+    this.upgradeTitle.setVisible(this.upgradePanelOpen).setPosition(panelX + 14, panelY + 10);
+    // When the shop is open it is the active modal: hide the ability dock and resources.
+    const actionButtons = [this.abilityText, this.wispText, this.hauntText, this.barricadeText, this.rearrangeRoomsText];
+    actionButtons.forEach((control) => control.setVisible(!this.upgradePanelOpen));
+    this.resourcePanel.setVisible(!this.upgradePanelOpen);
+    this.influenceText.setVisible(!this.upgradePanelOpen);
+    this.dreadText.setVisible(!this.upgradePanelOpen);
+    this.influenceBar.setVisible(!this.upgradePanelOpen);
+    this.upgradeToggleText.setVisible(true);
     if (this.upgradePanelOpen) {
-      this.upgradePanel.fillStyle(0x17151a, 0.97);
+      this.upgradePanel.fillStyle(0x17151a, 0.98);
       this.upgradePanel.fillRoundedRect(panelX, panelY, panelWidth, panelHeight, 8);
       this.upgradePanel.lineStyle(1, 0x9a805d, 0.9);
       this.upgradePanel.strokeRoundedRect(panelX, panelY, panelWidth, panelHeight, 8);
+      this.upgradeToggleText.setText("U  ·  CLOSE")
+        .setOrigin(0, 0).setPosition(panelX + panelWidth - 112, panelY + 8)
+        .setFontSize(9).setFixedSize(100, 22).setWordWrapWidth(94).setAlign("center");
+    } else {
+      this.upgradeToggleText.setText("U  ·  UPGRADES");
+      const columns = compact ? 2 : 3;
+      const buttonHeight = compact ? 38 : 36;
+      const rows = Math.ceil(6 / columns);
+      const dockTop = height - 80 - 8 - (rows * buttonHeight + (rows - 1) * 6);
+      const buttonWidth = (width - 44 - (columns - 1) * 8) / columns;
+      const toggleIndex = 5;
+      const toggleRow = Math.floor(toggleIndex / columns);
+      const toggleColumn = toggleIndex % columns;
+      this.upgradeToggleText.setOrigin(0, 0)
+        .setPosition(
+          22 + toggleColumn * (buttonWidth + 8),
+          dockTop + toggleRow * (buttonHeight + 6)
+        )
+        .setFontSize(compact ? 9 : 10).setFixedSize(buttonWidth, buttonHeight)
+        .setWordWrapWidth(Math.max(90, buttonWidth - 18)).setAlign("center");
     }
-
     this.upgradeTexts.forEach((text, index) => {
-      text.setPosition(panelX + 12, panelY + 34 + index * 31);
-      text.setVisible(this.upgradePanelOpen);
-      text.setFixedSize(panelWidth - 24, 26);
+      text.setPosition(panelX + 12, panelY + 34 + index * rowHeight)
+        .setFontSize(compact ? 8 : 9).setWordWrapWidth(panelWidth - 44)
+        .setFixedSize(panelWidth - 24, rowHeight - 3).setVisible(this.upgradePanelOpen);
     });
   }
 

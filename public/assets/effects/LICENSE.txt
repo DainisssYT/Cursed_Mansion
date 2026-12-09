@@ -1,0 +1,7 @@
+CC0 1.0 Universal
+
+To the extent possible under law, the authors waive all copyright and related or neighboring rights to the original SVG assets in this folder and dedicate them to the public domain under CC0 1.0 Universal.
+
+https://creativecommons.org/publicdomain/zero/1.0/
+
+This notice applies only to original files in this effects folder. Third-party assets elsewhere in the repository retain their own licenses.
