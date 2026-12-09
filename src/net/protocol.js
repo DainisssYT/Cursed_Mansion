@@ -195,6 +195,10 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
     snapshot.visibleThreats = pickList(state.visibleThreats, ["id", "kind", "x", "y", "state", "expiresAt", "dx", "dy", "length", "width", "warningEndsAt", "chargeEndsAt"]);
   } else {
     snapshot.temporarySpots = pickList(state.temporarySpots, ["id", "x", "y", "expiresAt"]);
+    snapshot.entityThreats = pickList(state.entityThreats, [
+      "id", "kind", "x", "y", "dx", "dy", "length", "width", "state",
+      "warningEndsAt", "chargeEndsAt", "expiresAt"
+    ]);
     snapshot.entityResources = pick(state.entityResources, [
       "influence", "influenceCap", "dread", "dreadEarned",
       "lingeringEcho", "wispHaste", "hauntReach",
