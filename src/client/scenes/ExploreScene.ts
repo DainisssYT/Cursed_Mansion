@@ -16,8 +16,11 @@ import { getHauntedFurnitureLane, isWithinHauntedFurnitureSweep } from "../../ga
 import {
   createEntityProgressionState,
   gainEntityDread,
+  getEntityPassiveEffects,
   getEntityUpgradeEffects,
+  purchaseEntityPassive as purchaseEntityPassiveState,
   purchaseEntityUpgrade as purchaseEntityUpgradeState,
+  type EntityPassiveKey,
   type EntityProgressionState,
   type EntityUpgradeKey
 } from "../../game/entityProgression.js";
@@ -1018,6 +1021,8 @@ export class ExploreScene extends Phaser.Scene {
           if (pressed.buyLingeringEcho) this.buyEntityUpgrade("lingeringEcho");
           if (pressed.buyWispHaste) this.buyEntityUpgrade("wispHaste");
           if (pressed.buyHauntReach) this.buyEntityUpgrade("hauntReach");
+          if (pressed.buyInfluenceFlow) this.buyEntityPassive("influenceFlow");
+          if (pressed.buyDeeperReserves) this.buyEntityPassive("deeperReserves");
           return;
         }
         if (input.role !== "explorer") return;
@@ -1701,10 +1706,24 @@ export class ExploreScene extends Phaser.Scene {
     }
   }
 
+  private getEntityPassiveEffects() {
+    return getEntityPassiveEffects(this.entityProgression, {
+      influenceRegenBonusPerLevel: BALANCE.entity.strongerInfluenceFlowRegenPerLevel,
+      influenceCapBonusPerLevel: BALANCE.entity.deeperReservesCapPerLevel
+    });
+  }
+
+  private getEntityInfluenceCap(): number {
+    return BALANCE.entity.influenceCap + this.getEntityPassiveEffects().influenceCapBonus;
+  }
+
   private updateEntityResources(time: number, delta: number): void {
+    const passiveEffects = this.getEntityPassiveEffects();
+    const influenceCap = BALANCE.entity.influenceCap + passiveEffects.influenceCapBonus;
+    const influenceRegen = BALANCE.entity.influenceRegenPerSecond + passiveEffects.influenceRegenBonusPerSecond;
     this.entityInfluence = Math.min(
-      BALANCE.entity.influenceCap,
-      this.entityInfluence + BALANCE.entity.influenceRegenPerSecond * delta / 1000
+      influenceCap,
+      this.entityInfluence + influenceRegen * delta / 1000
     );
     while (time >= this.nextEntityDreadAt) {
       this.entityProgression = gainEntityDread(this.entityProgression, 1);
@@ -1728,6 +1747,20 @@ export class ExploreScene extends Phaser.Scene {
       hauntReach: BALANCE.entity.hauntReachCost
     };
     const purchase = purchaseEntityUpgradeState(this.entityProgression, key, costs[key]);
+    if (!purchase.purchased) return;
+    this.entityProgression = purchase.state;
+  }
+
+  private buyEntityPassive(key: EntityPassiveKey): void {
+    if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;
+    const costs: Record<EntityPassiveKey, readonly number[]> = {
+      influenceFlow: BALANCE.entity.strongerInfluenceFlowCosts,
+      deeperReserves: BALANCE.entity.deeperReservesCosts
+    };
+    const currentLevel = this.entityProgression.passives[key];
+    const cost = costs[key][currentLevel];
+    if (cost === undefined) return;
+    const purchase = purchaseEntityPassiveState(this.entityProgression, key, cost, costs[key].length);
     if (!purchase.purchased) return;
     this.entityProgression = purchase.state;
   }
@@ -2149,12 +2182,14 @@ export class ExploreScene extends Phaser.Scene {
       temporarySpots: this.entityTemporarySpots.map((spot) => ({ ...spot })),
       entityResources: {
         influence: this.entityInfluence,
-        influenceCap: BALANCE.entity.influenceCap,
+        influenceCap: this.getEntityInfluenceCap(),
         dread: this.entityProgression.dread,
         dreadEarned: this.entityProgression.dreadEarned,
         lingeringEcho: this.entityProgression.upgrades.lingeringEcho,
         wispHaste: this.entityProgression.upgrades.wispHaste,
         hauntReach: this.entityProgression.upgrades.hauntReach,
+        influenceFlowLevel: this.entityProgression.passives.influenceFlow,
+        deeperReservesLevel: this.entityProgression.passives.deeperReserves,
         wispCooldownMsRemaining: Math.max(0, this.nextWispReadyAt - time),
         hauntedFurnitureCooldownMsRemaining: Math.max(0, this.nextFurnitureReadyAt - time)
       },

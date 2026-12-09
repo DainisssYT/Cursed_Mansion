@@ -85,7 +85,11 @@ export const BALANCE = {
     wispHasteCost: 40,
     wispHasteSpeedBonus: 30,
     hauntReachCost: 35,
-    hauntReachLengthBonus: 80
+    hauntReachLengthBonus: 80,
+    strongerInfluenceFlowCosts: [50, 90, 140],
+    strongerInfluenceFlowRegenPerLevel: 1,
+    deeperReservesCosts: [60, 110],
+    deeperReservesCapPerLevel: 25
   },
   audio: {
     footstepVolume: 0.1,

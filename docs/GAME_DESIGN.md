@@ -36,7 +36,7 @@ The Entity gets a separate overhead scene and never receives live Explorer coord
 - Space / click Echo Pulse: Entity ability; costs 30 Influence and briefly marks the loudest active noise trace.
 - Q / click Summon Wisp: Entity ability; unlocks at 80 Dread and costs 40 Influence.
 - F / click Haunted Furniture: Entity ability; unlocks at 60 Dread and costs 30 Influence.
-- U: open/close the Dread upgrade panel; 1 / 2 / 3 buy each one-time match upgrade.
+- U: open/close the Dread upgrade panel; 1 / 2 / 3 buy each one-time match sidegrade; 4 / 5 buy Stronger Influence Flow / Deeper Reserves.
 - B: buy the sealed-wing key while standing at the van.
 - M: toggle the explored-room map.
 - R: restart after the round ends.
@@ -56,3 +56,8 @@ The Entity gets a separate overhead scene and never receives live Explorer coord
 - Put balance values, prices, speeds, and cooldowns in data files.
 - Keep the first playable scope small. The 12-room floor plan, host-authoritative Explorer co-op, role-filtered Entity view, health/downing/revive loop, noise-following Wisp, first haunted-furniture attack, and first match-only Dread upgrades are in place. Additional threats and progression sidegrades remain separate milestones.
 - Keep room dimensions, grid sizes, prices, speeds, and cooldowns data-driven. Regression tests should cover room indexing, wall occlusion, and readable text layout.
+
+
+## Entity passive upgrades
+
+Stronger Influence Flow costs 50 / 90 / 140 Dread and adds +1 Influence per second per level (3 levels). Deeper Reserves costs 60 / 110 Dread and adds +25 to the Influence cap per level (2 levels). These are match-only host-owned purchases; levels and resulting Influence stats are sent only in the Entity role-filtered snapshot. They reset when a new match starts.
