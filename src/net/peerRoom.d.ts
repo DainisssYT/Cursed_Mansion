@@ -4,6 +4,7 @@ export interface PeerRoomPlayer {
   id: string;
   role: "explorer" | "entity";
   displayName: string;
+  ready?: boolean;
 }
 
 export interface PeerRoomCallbacks {
@@ -12,6 +13,8 @@ export interface PeerRoomCallbacks {
   onPlayerJoined?: (player: PeerRoomPlayer) => void;
   onPlayerLeft?: (playerId: string) => void;
   onPlayersChanged?: (players: PeerRoomPlayer[]) => void;
+  onPlayerReady?: (player: PeerRoomPlayer) => void;
+  onStart?: () => void;
   onInput?: (input: {
     playerId: string;
     role: "explorer" | "entity";
@@ -44,6 +47,8 @@ export class PeerRoom {
 
   setCallbacks(callbacks?: PeerRoomCallbacks): void;
   getPlayers(): PeerRoomPlayer[];
+  sendReady(ready?: boolean): boolean;
+  startGame(): boolean;
   sendInput(keys: InputKeys): boolean;
   broadcastSnapshot(state: Record<string, unknown>): number;
   close(): void;

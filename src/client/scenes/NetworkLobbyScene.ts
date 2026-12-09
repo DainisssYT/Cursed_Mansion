@@ -18,8 +18,9 @@ export class NetworkLobbyScene extends Phaser.Scene {
   private networkRoom: PeerRoom | null = null;
   private joining = false;
   private launching = false;
-  private pendingStart = false;
   private lobbyClosed = false;
+  private ready = false;
+  private readyButtonText?: Phaser.GameObjects.Text;
 
   constructor() {
     super("NetworkLobbyScene");
@@ -90,7 +91,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
         letterSpacing: 1
       }).setOrigin(0.5);
 
-    this.addActionButton(centerX, this.scale.height * 0.82, "BACK TO MENU", () => this.backToMenu());
+    this.addActionButton(centerX, this.scale.height * 0.90, "BACK TO MENU", () => this.backToMenu());
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
 
@@ -110,7 +111,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
     }
   }
 
-  private addActionButton(x: number, y: number, label: string, action: () => void): void {
+  private addActionButton(x: number, y: number, label: string, action: () => void): Phaser.GameObjects.Text {
     const button = this.add.rectangle(x, y, 220, 42, 0x745a3e)
       .setStrokeStyle(1, 0xcbb48b)
       .setInteractive({ useHandCursor: true });
@@ -126,6 +127,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
     button.on("pointerout", () => button.setFillStyle(0x745a3e));
     button.on("pointerdown", action);
     text.on("pointerdown", action);
+    return text;
   }
 
   private async createRoom(): Promise<void> {
@@ -135,14 +137,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
         displayName: "Host Explorer",
         worldSeed: this.worldSeed,
         callbacks: {
-          onPlayerJoined: (player) => {
-            this.pendingStart = true;
-            if (this.statusText?.active) {
-              const joinedRole = player.role === "entity" ? "The Entity" : player.displayName;
-              this.statusText.setText(joinedRole + " joined. Starting the expedition...");
-            }
-            this.startOnlineGame();
-          },
+          onPlayersChanged: (players) => this.updateHostLobbyStatus(players),
           onError: (error) => {
             if (this.statusText?.active) this.statusText.setText("Connection error: " + error.message);
           }
@@ -158,8 +153,8 @@ export class NetworkLobbyScene extends Phaser.Scene {
       this.networkRoom = room;
       this.roomCode = room.roomCode;
       this.codeText.setText(this.roomCode.split("").join(" "));
-      this.statusText.setText("Share this code with another Explorer. The run starts when they join.");
-      if (this.pendingStart) this.startOnlineGame();
+      this.addActionButton(this.scale.width / 2, this.scale.height * 0.80, "START EXPEDITION", () => this.requestHostStart());
+      this.updateHostLobbyStatus(room.getPlayers());
     } catch (error) {
       this.statusText.setText("Could not create a room: " + this.errorMessage(error));
     }
@@ -260,6 +255,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
         role: this.mode === "join-entity" ? "entity" : "explorer",
         displayName: this.mode === "join-entity" ? "The Entity" : "Guest Explorer",
         callbacks: {
+          onStart: () => this.startOnlineGame(),
           onError: (error) => {
             if (this.statusText?.active) this.statusText.setText("Connection error: " + error.message);
           }
@@ -270,11 +266,66 @@ export class NetworkLobbyScene extends Phaser.Scene {
         return;
       }
       this.networkRoom = room;
-      this.startOnlineGame();
+      this.ready = false;
+      this.readyButtonText = this.addActionButton(
+        this.scale.width / 2,
+        this.scale.height * 0.80,
+        "READY",
+        () => this.toggleReady()
+      );
+      this.statusText.setText("Connected. Press READY when you are ready; the host starts the expedition.");
     } catch (error) {
       this.joining = false;
       this.statusText.setText(this.errorMessage(error) + "  ·  Check the code and try again.");
     }
+  }
+
+  private updateHostLobbyStatus(players: Array<{ id: string; role: string; displayName: string; ready?: boolean }>): void {
+    if (!this.statusText?.active || !this.networkRoom || this.mode !== "host") return;
+    const guests = players.filter((player) => player.id !== this.networkRoom!.localPlayer.id);
+    if (guests.length === 0) {
+      this.statusText.setText("Room created. Share the code; connected players must READY before you start.");
+      return;
+    }
+    const readyCount = guests.filter((player) => player.ready === true).length;
+    const names = guests.map((player) =>
+      (player.role === "entity" ? "Entity" : player.displayName) + (player.ready ? " ✓" : " · waiting")
+    );
+    this.statusText.setText(
+      readyCount + "/" + guests.length + " players ready\n" + names.join("  ·  ") +
+      (readyCount === guests.length ? "\nAll set. The host can start the expedition." : "\nWaiting for everyone to press READY.")
+    );
+  }
+
+  private requestHostStart(): void {
+    if (this.mode !== "host" || this.launching || !this.networkRoom) return;
+    const guests = this.networkRoom.getPlayers().filter(
+      (player) => player.id !== this.networkRoom!.localPlayer.id
+    );
+    const notReady = guests.filter((player) => player.ready !== true);
+    if (notReady.length > 0) {
+      this.statusText.setText("Waiting for " + notReady.map((player) => player.displayName).join(", ") + " to press READY.");
+      return;
+    }
+    if (!this.networkRoom.startGame()) {
+      this.statusText.setText("Could not start the expedition. Check the room connection.");
+      return;
+    }
+    this.startOnlineGame();
+  }
+
+  private toggleReady(): void {
+    if (this.mode === "host" || !this.networkRoom || this.launching) return;
+    const nextReady = !this.ready;
+    if (!this.networkRoom.sendReady(nextReady)) {
+      this.statusText.setText("Could not send your Ready status. Check the connection.");
+      return;
+    }
+    this.ready = nextReady;
+    this.readyButtonText?.setText(this.ready ? "CANCEL READY" : "READY");
+    this.statusText.setText(this.ready
+      ? "You are READY. Waiting for the host to start the expedition."
+      : "You are not ready. Press READY when you are.");
   }
 
   private startOnlineGame(): void {

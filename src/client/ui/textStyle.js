@@ -1,19 +1,20 @@
 export function withReadableTextPadding(style = {}) {
   const currentPadding = style.padding;
-  const horizontal = typeof currentPadding === "number"
-    ? currentPadding
-    : currentPadding?.x ?? 0;
-  const vertical = typeof currentPadding === "number"
-    ? currentPadding
-    : currentPadding?.y ?? 0;
+  const left = typeof currentPadding === "number" ? currentPadding : currentPadding?.left ?? currentPadding?.x ?? 0;
+  const right = typeof currentPadding === "number" ? currentPadding : currentPadding?.right ?? currentPadding?.x ?? 0;
+  const topPadding = typeof currentPadding === "number" ? currentPadding : currentPadding?.top ?? currentPadding?.y ?? 0;
+  const bottomPadding = typeof currentPadding === "number" ? currentPadding : currentPadding?.bottom ?? currentPadding?.y ?? 0;
 
-  // Phaser's text canvas can clip glyph ascenders when measured font metrics
-  // are tighter than the actual rendered glyphs.
+  // Phaser Text padding uses explicit edge names. x/y are accepted here too
+  // because existing scene styles use that shorthand. Extra top clearance
+  // prevents ascenders from being clipped by tight canvas font metrics.
   return {
     ...style,
     padding: {
-      x: horizontal,
-      y: Math.max(vertical, 10)
+      left,
+      right,
+      top: Math.max(topPadding, 14),
+      bottom: Math.max(bottomPadding, 10)
     }
   };
 }

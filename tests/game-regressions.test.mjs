@@ -50,6 +50,10 @@ import {
   assignAvailableRole,
   createInputMessage,
   createJoinMessage,
+  createReadyMessage,
+  createStartMessage,
+  isValidReadyMessage,
+  isValidStartMessage,
   createRoleFilteredSnapshot,
   generateRoomCode,
   isValidInputMessage,
@@ -374,11 +378,11 @@ test("all scene-created text has a shared readable padding wrapper", async () =>
   }
 });
 
-test("text padding adds top clearance and preserves larger existing padding", () => {
-  assert.deepEqual(withReadableTextPadding({ fontSize: "12px" }).padding, { x: 0, y: 10 });
-  assert.deepEqual(withReadableTextPadding({ padding: { x: 5, y: 3 } }).padding, { x: 5, y: 10 });
-  assert.deepEqual(withReadableTextPadding({ padding: { x: 4, y: 14 } }).padding, { x: 4, y: 14 });
-  assert.deepEqual(withReadableTextPadding({ padding: 12 }).padding, { x: 12, y: 12 });
+test("text padding uses Phaser's edge fields and preserves larger existing padding", () => {
+  assert.deepEqual(withReadableTextPadding({ fontSize: "12px" }).padding, { left: 0, right: 0, top: 14, bottom: 10 });
+  assert.deepEqual(withReadableTextPadding({ padding: { x: 5, y: 3 } }).padding, { left: 5, right: 5, top: 14, bottom: 10 });
+  assert.deepEqual(withReadableTextPadding({ padding: { left: 4, right: 6, top: 16, bottom: 12 } }).padding, { left: 4, right: 6, top: 16, bottom: 12 });
+  assert.deepEqual(withReadableTextPadding({ padding: 12 }).padding, { left: 12, right: 12, top: 14, bottom: 12 });
 });
 
 test("keyboard and button restart share one guarded restart path and reset the run state", async () => {
@@ -631,6 +635,34 @@ test("PeerJS host and guest establish a room and exchange host-authoritative inp
   host.close();
 });
 
+test("multiplayer lobby waits for guest Ready and host Start instead of auto-starting on join", async () => {
+  FakePeer.peers.clear();
+  let starts = 0;
+  const host = await PeerRoom.createHost({
+    role: ROLES.EXPLORER, displayName: "Host",
+    peerFactory: (id) => new FakePeer(id), codeFactory: () => "RDYY"
+  });
+  const guest = await PeerRoom.join({
+    roomCode: host.roomCode, role: ROLES.EXPLORER, displayName: "Guest",
+    peerFactory: (id) => new FakePeer(id), callbacks: { onStart: () => starts++ }
+  });
+
+  assert.equal(host.getPlayers().length, 2);
+  assert.equal(host.getPlayers().find((player) => player.displayName === "Guest").ready, false);
+  assert.equal(isValidReadyMessage(createReadyMessage(true)), true);
+  assert.equal(isValidReadyMessage({ ...createReadyMessage(true), extra: 1 }), false);
+  assert.equal(isValidStartMessage(createStartMessage()), true);
+  assert.equal(guest.sendReady(true), true);
+  assert.equal(host.getPlayers().find((player) => player.displayName === "Guest").ready, true);
+  assert.equal(starts, 0);
+  assert.equal(host.startGame(), true);
+  assert.equal(starts, 1);
+  assert.equal(host.startGame(), false);
+
+  guest.close();
+  host.close();
+});
+
 test("PeerJS rooms reject a second Entity role instead of silently assigning it", async () => {
   FakePeer.peers.clear();
   const host = await PeerRoom.createHost({
@@ -731,6 +763,11 @@ test("the menu registers online create/join actions and the lobby is a Phaser sc
   assert.ok(lobby.includes('super("NetworkLobbyScene")'));
   assert.ok(lobby.includes("PeerRoom.createHost"));
   assert.ok(lobby.includes("PeerRoom.join"));
+  assert.ok(lobby.includes("this.networkRoom.startGame()"));
+  assert.ok(lobby.includes("this.networkRoom.sendReady(nextReady)"));
+  assert.ok(lobby.includes('onStart: () => this.startOnlineGame()'));
+  assert.ok(lobby.includes("Waiting for everyone to press READY"));
+  assert.ok(!lobby.includes("this.pendingStart"));
   assert.ok(lobby.includes("this.worldSeed = Math.floor(Math.random() * 0x1_0000_0000) >>> 0"));
   assert.ok(lobby.includes("this.seedDigits = String(this.worldSeed)"));
   assert.ok(lobby.includes("this.seedEditing = false"));
@@ -742,7 +779,9 @@ test("the menu registers online create/join actions and the lobby is a Phaser sc
 test("online Explorer movement sends inputs only and host publishes 15 Hz snapshots", async () => {
   const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
   assert.ok(source.includes("this.networkRoom!.sendInput({"));
-  assert.ok(source.includes("this.player.setVelocity(0, 0)"));
+  assert.ok(source.includes("this.player.setVelocity(direction.x * clientSpeed, direction.y * clientSpeed)"));
+  assert.ok(source.includes("this.syncHostNetworkPlayers();"));
+  assert.ok(source.includes('this.physics.add.sprite(x, y, "characters", 0)'));
   assert.ok(source.includes("private updateHostRemotePlayers(time: number, delta: number): void"));
   assert.ok(source.includes("private broadcastNetworkSnapshot(time: number): void"));
   assert.ok(source.includes("this.nextNetworkSnapshotAt = time + 1000 / 15"));
@@ -893,6 +932,9 @@ test("Explorer HUD stays screen-anchored and shows HP and stamina bars", async (
   const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
   assert.ok(source.includes("this.hudPanel = this.add.graphics().setScrollFactor(0)"));
   assert.ok(source.includes("this.hudBars = this.add.graphics().setScrollFactor(0)"));
+  assert.ok(source.includes("this.hudCamera = this.cameras.add(0, 0, this.scale.width, this.scale.height)"));
+  assert.ok(source.includes("this.hudCamera.setScroll(0, 0).setZoom(1)"));
+  assert.ok(source.includes("this.cameras.main.ignore(hudElements)"));
   assert.ok(source.includes("const healthLabel = this.lifeState === LIFE_STATES.ALIVE"));
   assert.ok(source.includes("this.hudStaminaText.setText("));
   assert.ok(source.includes("private layoutHud(width: number, height: number): void"));

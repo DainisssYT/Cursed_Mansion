@@ -51,6 +51,10 @@ export function createJoinMessage(role: "explorer" | "entity", displayName: stri
   role: "explorer" | "entity";
   displayName: string;
 } | null;
+export function createReadyMessage(ready?: boolean): { version: number; type: "ready"; ready: boolean };
+export function isValidReadyMessage(message: unknown): boolean;
+export function createStartMessage(): { version: number; type: "start" };
+export function isValidStartMessage(message: unknown): boolean;
 export function createInputMessage(sequence: number, keys?: InputKeys): NetworkInputMessage | null;
 export function isValidInputMessage(message: unknown): message is NetworkInputMessage;
 export function isValidJoinMessage(message: unknown): boolean;

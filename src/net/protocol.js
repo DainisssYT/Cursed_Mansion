@@ -11,7 +11,7 @@ const INPUT_KEYS = Object.freeze([
   "up", "down", "left", "right", "sneak", "sprint", "interact", "drop",
   "flashlight", "map", "buy", "entityPulse",
   "revive", "bandage", "medkit", "buyBandage", "buyMedkit", "summonWisp", "hauntFurniture", "buyLingeringEcho", "buyWispHaste", "buyHauntReach",
-  "buyInfluenceFlow", "buyDeeperReserves", "barricade", "rearrangeRooms"
+  "buyInfluenceFlow", "buyDeeperReserves", "barricade", "rearrangeRooms", "summonWisp", "hauntFurniture"
 ]);
 
 export function normalizeRoomCode(value) {
@@ -77,6 +77,24 @@ export function isValidInputMessage(message) {
   const messageKeys = Object.keys(message.keys);
   if (messageKeys.some((key) => !INPUT_KEYS.includes(key))) return false;
   return INPUT_KEYS.every((key) => typeof message.keys[key] === "boolean");
+}
+
+export function createReadyMessage(ready = true) {
+  return { version: NETWORK_PROTOCOL_VERSION, type: "ready", ready: ready === true };
+}
+export function isValidReadyMessage(message) {
+  return Boolean(message && typeof message === "object" && !Array.isArray(message) &&
+    message.version === NETWORK_PROTOCOL_VERSION && message.type === "ready" &&
+    Object.keys(message).every((key) => ["version", "type", "ready"].includes(key)) &&
+    typeof message.ready === "boolean");
+}
+export function createStartMessage() {
+  return { version: NETWORK_PROTOCOL_VERSION, type: "start" };
+}
+export function isValidStartMessage(message) {
+  return Boolean(message && typeof message === "object" && !Array.isArray(message) &&
+    message.version === NETWORK_PROTOCOL_VERSION && message.type === "start" &&
+    Object.keys(message).every((key) => ["version", "type"].includes(key)));
 }
 
 export function isValidJoinMessage(message) {

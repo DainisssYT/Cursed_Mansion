@@ -158,6 +158,7 @@ export class ExploreScene extends Phaser.Scene {
   private hudStaminaText!: Phaser.GameObjects.Text;
   private hudPanel!: Phaser.GameObjects.Graphics;
   private hudBars!: Phaser.GameObjects.Graphics;
+  private hudCamera!: Phaser.Cameras.Scene2D.Camera;
   private health: number = BALANCE.explorer.maxHealth;
   private lifeState: "alive" | "downed" | "respawning" = LIFE_STATES.ALIVE;
   private downedMsRemaining = 0;
@@ -461,12 +462,14 @@ export class ExploreScene extends Phaser.Scene {
     this.layoutMapLabel(this.scale.width, this.scale.height);
 
     this.scale.on("resize", (size: Phaser.Structs.Size) => {
+      this.hudCamera?.setViewport(0, 0, size.width, size.height).setScroll(0, 0).setZoom(1);
       this.layoutHud(size.width, size.height);
       this.prompt.setPosition(size.width / 2, size.height - 36);
       this.message.setPosition(size.width / 2, size.height * 0.23);
       this.layoutMapLabel(size.width, size.height);
     });
 
+    this.setupHudCamera();
     this.setupNetworkRoom();
     this.revealCurrentRoom();
     this.showMessage(
@@ -1192,9 +1195,23 @@ export class ExploreScene extends Phaser.Scene {
         buyBandage: this.keys.buyBandage.isDown,
         buyMedkit: this.keys.buyMedkit.isDown
       });
-      // The client never simulates its own position; it renders the host's
-      // authoritative snapshots below.
-      this.player.setVelocity(0, 0);
+      // Predict locally for responsive movement, while the host simulates the
+      // matching remote Arcade body and corrects this position from snapshots.
+      const clientSpeed = respawning || stunned
+        ? 0
+        : downed
+          ? BALANCE.explorer.downedCrawlSpeed
+          : sneaking
+            ? BALANCE.explorer.sneakSpeed
+            : sprinting
+              ? BALANCE.explorer.sprintSpeed
+              : BALANCE.explorer.walkSpeed;
+      if (moving && clientSpeed > 0) {
+        const direction = new Phaser.Math.Vector2(dx, dy).normalize();
+        this.player.setVelocity(direction.x * clientSpeed, direction.y * clientSpeed);
+      } else {
+        this.player.setVelocity(0, 0);
+      }
       this.lastMode = downed ? "DOWNED" : respawning ? "RESPAWNING" :
         moving ? (sneaking ? "Sneaking" : sprinting ? "Sprinting" : "Walking") : "Resting";
     } else {
@@ -1316,6 +1333,10 @@ export class ExploreScene extends Phaser.Scene {
           return;
         }
         if (input.role !== "explorer") return;
+        // Ensure the guest has a host-simulated Arcade body before accepting
+        // movement input. The host remains authoritative for position/collisions.
+        this.syncHostNetworkPlayers();
+        if (!this.remotePlayers.has(input.playerId)) return;
         this.remotePlayerInputs.set(input.playerId, {
           keys: input.keys,
           updatedAt: this.time.now
@@ -3263,6 +3284,21 @@ export class ExploreScene extends Phaser.Scene {
     } else {
       this.mapLabel.setPosition(width - 150, 18).setOrigin(0, 0);
     }
+  }
+
+  private setupHudCamera(): void {
+    const hudElements: Phaser.GameObjects.GameObject[] = [
+      this.hudPanel,
+      this.hudBars,
+      this.hud,
+      this.hudHealthText,
+      this.hudStaminaText
+    ];
+    this.cameras.main.ignore(hudElements);
+    this.hudCamera = this.cameras.add(0, 0, this.scale.width, this.scale.height);
+    this.hudCamera.setScroll(0, 0).setZoom(1);
+    const nonHudElements = this.children.list.filter((child) => !hudElements.includes(child));
+    this.hudCamera.ignore(nonHudElements);
   }
 
   private layoutHud(width: number, height: number): void {

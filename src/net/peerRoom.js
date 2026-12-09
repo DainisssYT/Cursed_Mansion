@@ -3,6 +3,10 @@ import {
   assignAvailableRole,
   createInputMessage,
   createJoinMessage,
+  createReadyMessage,
+  createStartMessage,
+  isValidReadyMessage,
+  isValidStartMessage,
   createRoleFilteredSnapshot,
   generateRoomCode,
   isValidInputMessage,
@@ -95,7 +99,8 @@ export class PeerRoom {
     this.localPlayer = options.localPlayer;
     this.callbacks = options.callbacks ?? {};
     this.peerConnections = new Map();
-    this.players = new Map([[this.localPlayer.id, this.localPlayer]]);
+    this.players = new Map([[this.localPlayer.id, { ...this.localPlayer, ready: true }]]);
+    this.started = false;
     this.connection = options.connection ?? null;
     this.inputSequence = 0;
     this.closed = false;
@@ -254,10 +259,16 @@ export class PeerRoom {
           return;
         }
 
+        if (this.started) {
+          connection.send({ version: NETWORK_PROTOCOL_VERSION, type: "reject", reason: "This expedition has already started." });
+          connection.close();
+          return;
+        }
         acceptedPlayer = {
           id: connection.peer,
           role,
-          displayName: message.displayName
+          displayName: message.displayName,
+          ready: false
         };
         this.players.set(acceptedPlayer.id, acceptedPlayer);
         this.peerConnections.set(acceptedPlayer.id, connection);
@@ -275,6 +286,12 @@ export class PeerRoom {
         return;
       }
 
+      if (isValidReadyMessage(message)) {
+        acceptedPlayer.ready = message.ready;
+        this.callbacks.onPlayerReady?.({ ...acceptedPlayer });
+        this.callbacks.onPlayersChanged?.(this.getPlayers());
+        return;
+      }
       if (!isValidInputMessage(message) || message.sequence <= lastInputSequence) return;
       lastInputSequence = message.sequence;
       this.callbacks.onInput?.({
@@ -297,6 +314,12 @@ export class PeerRoom {
 
   listenForHostMessages(connection) {
     connection.on("data", (message) => {
+      if (isValidStartMessage(message)) {
+        if (this.started) return;
+        this.started = true;
+        this.callbacks.onStart?.();
+        return;
+      }
       if (
         message &&
         typeof message === "object" &&
@@ -306,6 +329,22 @@ export class PeerRoom {
         this.callbacks.onSnapshot?.(message);
       }
     });
+  }
+
+  sendReady(ready = true) {
+    if (this.isHost || this.closed || !this.connection?.open) return false;
+    this.connection.send(createReadyMessage(ready));
+    return true;
+  }
+
+  startGame() {
+    if (!this.isHost || this.closed || this.started) return false;
+    this.started = true;
+    const message = createStartMessage();
+    for (const connection of this.peerConnections.values()) {
+      if (connection.open) connection.send(message);
+    }
+    return true;
   }
 
   sendInput(keys) {
