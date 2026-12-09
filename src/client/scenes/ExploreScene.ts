@@ -3439,7 +3439,8 @@ export class ExploreScene extends Phaser.Scene {
     this.hudHealthText.setText(healthLabel);
     this.hudStaminaText.setText("STAMINA  " + Math.round(this.stamina) + "%  ·  " + this.lastMode.toUpperCase());
     const compact = this.scale.width < 600;
-    this.drawHudBars(Math.min(this.scale.width - 20, compact ? (mapCompact ? 166 : 210) : 296), 10, 10);
+    const panelWidth = Math.min(this.scale.width - 20, compact ? (mapCompact ? 166 : 210) : 296);
+    this.drawHudBars(panelWidth, 10, 10);
   }
 
   private toggleAmbient(): void {
