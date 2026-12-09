@@ -71,7 +71,7 @@ export const BALANCE = {
     wispStunMs: 3_000,
     wispTouchRadius: 28,
     wispHitCooldownMs: 3_000,
-    hauntedFurnitureUnlockDread: 60,
+    hauntedFurnitureUnlockDread: 0,
     hauntedFurnitureInfluenceCost: 30,
     hauntedFurnitureCooldownMs: 25_000,
     hauntedFurnitureWarningMs: 1_200,
@@ -100,6 +100,9 @@ export const BALANCE = {
   },
   audio: {
     footstepVolume: 0.1,
+    normalNoiseIntervalMs: 650,
+    loudNoiseIntervalMs: 350,
+    sustainedNoiseDurationMs: 15_000,
     walkStepMs: 300,
     sprintStepMs: 190,
     sneakStepMs: 460

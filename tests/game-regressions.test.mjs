@@ -16,6 +16,7 @@ import { canSprint, updateStamina } from "../src/game/stamina.js";
 import { restartSceneIfEnded } from "../src/game/runLifecycle.js";
 import { getPressedNetworkActions } from "../src/game/networkActions.js";
 import { getEchoPulseTarget } from "../src/game/entitySignals.js";
+import { getNoiseCadence } from "../src/game/noiseCadence.js";
 import {
   createEntityProgressionState,
   gainEntityDread,
@@ -546,6 +547,39 @@ test("all joining seats start pending and the host assigns the Entity", () => {
   assert.equal(isValidRoleAssignmentMessage(createRoleAssignmentMessage(ROLES.PENDING)), false);
 });
 
+test("Entity snapshots expose owned spirits only to the Entity role", () => {
+  const state = {
+    sequence: 3,
+    serverTime: 2_000,
+    remainingMs: 100_000,
+    rooms: [],
+    doors: [],
+    noiseDots: [],
+    temporarySpots: [],
+    entityThreats: [
+      { id: "wisp-1", kind: "wisp", x: 420, y: 180, state: "active", expiresAt: 8_000 },
+      { id: "haunt-1", kind: "haunted-furniture", x: 210, y: 150, dx: 1, dy: 0, length: 240, width: 48, state: "warning", warningEndsAt: 3_200, expiresAt: 4_000 }
+    ],
+    players: [{ id: "explorer-1", x: 900, y: 700, health: 100 }]
+  };
+  const entity = createRoleFilteredSnapshot(state, ROLES.ENTITY);
+  assert.deepEqual(entity.entityThreats, state.entityThreats);
+  assert.equal("players" in entity, false);
+  const explorer = createRoleFilteredSnapshot(state, ROLES.EXPLORER);
+  assert.equal("entityThreats" in explorer, false);
+  assert.equal("players" in explorer, true);
+});
+
+test("Entity map renders room furniture and owned spirit locations without Explorer markers", async () => {
+  const source = await readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("private drawRoomFurniture(): void"));
+  assert.ok(source.includes("this.drawRoomFurniture();"));
+  assert.ok(source.includes("this.ownedThreats = Array.isArray(snapshot.entityThreats)"));
+  assert.ok(source.includes('threat.kind === "wisp"'));
+  assert.ok(source.includes('threat.kind !== "wisp"'));
+  assert.ok(source.includes("this.signalGraphic.lineBetween(x, y, x + dx, y + dy)"));
+});
+
 test("Entity snapshots contain noise and temporary spots but never live Explorer coordinates", () => {
   const state = {
     sequence: 12,
@@ -831,12 +865,39 @@ test("host turns remote walking and sprinting into distinct noise strengths", as
   const end = source.indexOf("private receiveNetworkSnapshot", start);
   assert.ok(start >= 0 && end > start);
   const method = source.slice(start, end);
-  assert.ok(method.includes("if (moving && !respawning && !stunned && time >= remote.nextNoiseAt)"));
+  assert.ok(method.includes("const noisyMovement = moving && !respawning && !stunned && !sneaking"));
+  assert.ok(method.includes("getNoiseCadence("));
+  assert.ok(method.includes("remote.noiseStartedAt = noiseCadence.startedAt"));
   assert.ok(method.includes("intensity: sprinting ? 3 : 1"));
   assert.ok(method.includes("this.noiseEvents.push({"));
-  assert.ok(method.includes("remote.nextNoiseAt = time + (sprinting ? 350 : 650)"));
+  assert.ok(method.includes("remote.nextNoiseAt = time + noiseCadence.intervalMs"));
 });
 
+
+test("sprinting and sustained movement increase red-noise trace frequency", () => {
+  const tuning = {
+    normalNoiseIntervalMs: 650,
+    loudNoiseIntervalMs: 350,
+    sustainedNoiseDurationMs: 15_000
+  };
+  let cadence = getNoiseCadence(null, 1_000, true, false, tuning);
+  assert.equal(cadence.startedAt, 1_000);
+  assert.equal(cadence.sustained, false);
+  assert.equal(cadence.intervalMs, 650);
+  cadence = getNoiseCadence(cadence.startedAt, 15_999, true, false, tuning);
+  assert.equal(cadence.sustained, false);
+  assert.equal(cadence.intervalMs, 650);
+  cadence = getNoiseCadence(cadence.startedAt, 16_000, true, false, tuning);
+  assert.equal(cadence.sustained, true);
+  assert.equal(cadence.intervalMs, 350);
+  cadence = getNoiseCadence(null, 20_000, true, true, tuning);
+  assert.equal(cadence.sustained, false);
+  assert.equal(cadence.intervalMs, 350);
+  cadence = getNoiseCadence(cadence.startedAt, 20_500, false, false, tuning);
+  assert.equal(cadence.startedAt, null);
+  assert.equal(cadence.sustained, false);
+  assert.equal(cadence.intervalMs, 650);
+});
 
 test("network action keys are transmitted and rising edges only trigger each action once", async () => {
   const [scene, protocol] = await Promise.all([
@@ -1061,7 +1122,7 @@ test("Entity view renders the mansion map and noise traces without reading any p
   assert.ok(source.includes("noiseDots"));
   assert.ok(source.includes("temporarySpots"));
   assert.ok(source.includes("private drawSignals(time: number): void"));
-  assert.ok(source.includes("OVERHEAD MAP  ·  NOISE TRACES ONLY"));
+  assert.ok(source.includes("ROOMS + FURNITURE  ·  NOISE + OWN SPIRITS"));
   assert.ok(source.includes("private influence: number = BALANCE.entity.startingInfluence"));
   assert.ok(!source.includes("snapshot.players"));
   assert.ok(!source.includes("snapshot.loot"));
@@ -1475,7 +1536,7 @@ test("Wisp uses the plan's unlock, Influence cost, cooldown, duration, damage an
   assert.ok(balance.includes("wispTouchRadius: 28"));
 });
 
-test("host Wisp damages and stuns both local and remote Explorers, while snapshots hide it from Entity", async () => {
+test("host Wisp damages and stuns both local and remote Explorers, with separate role-owned markers", async () => {
   const [scene, protocol] = await Promise.all([
     readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8")
@@ -1484,12 +1545,17 @@ test("host Wisp damages and stuns both local and remote Explorers, while snapsho
   assert.ok(scene.includes("this.applyLocalStun(BALANCE.entity.wispStunMs)"));
   assert.ok(scene.includes("this.applyRemoteDamage(remote, BALANCE.entity.wispDamage, \"the Wisp\")"));
   assert.ok(scene.includes("this.applyRemoteStun(remote, BALANCE.entity.wispStunMs)"));
-  assert.ok(scene.includes("const visibleThreats: Array<Record<string, unknown>> = []"));
+  assert.ok(scene.includes("const entityThreats: Array<Record<string, unknown>> = []"));
+  assert.ok(scene.includes("visibleThreats: entityThreats"));
   assert.ok(protocol.includes('snapshot.visibleThreats = pickList'));
-  assert.ok(!protocol.slice(protocol.indexOf("} else {", protocol.indexOf("export function createRoleFilteredSnapshot"))).includes("visibleThreats"));
+  assert.ok(protocol.includes("snapshot.entityThreats = pickList"));
+  const roleFilter = protocol.slice(protocol.indexOf("export function createRoleFilteredSnapshot"));
+  const entityBranch = roleFilter.slice(roleFilter.indexOf("} else {"));
+  assert.ok(!roleFilter.slice(0, roleFilter.indexOf("} else {")).includes("entityThreats"));
+  assert.ok(!entityBranch.includes("visibleThreats"));
 });
 
-test("Explorer snapshots include temporary Wisp markers but Entity snapshots never do", () => {
+test("Explorer and Entity snapshots receive only their own Wisp marker fields", () => {
   const state = {
     sequence: 2,
     serverTime: 500,
@@ -1499,6 +1565,10 @@ test("Explorer snapshots include temporary Wisp markers but Entity snapshots nev
     worldSeed: 4022026,
     noiseDots: [],
     visibleThreats: [{
+      id: "wisp-1", kind: "wisp", x: 300, y: 240,
+      state: "active", expiresAt: 25_500
+    }],
+    entityThreats: [{
       id: "wisp-1", kind: "wisp", x: 300, y: 240,
       state: "active", expiresAt: 25_500
     }],
@@ -1516,6 +1586,10 @@ test("Explorer snapshots include temporary Wisp markers but Entity snapshots nev
 
   const entity = createRoleFilteredSnapshot(state, ROLES.ENTITY);
   assert.equal("visibleThreats" in entity, false);
+  assert.deepEqual(entity.entityThreats, [{
+    id: "wisp-1", kind: "wisp", x: 300, y: 240,
+    state: "active", expiresAt: 25_500
+  }]);
   assert.equal(entity.entityResources.wispCooldownMsRemaining, 45_000);
 });
 
@@ -1603,7 +1677,7 @@ test("haunted furniture uses plan balance and only damages through a visible, un
     readFile(new URL("../src/data/gameData.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8")
   ]);
-  assert.ok(balance.includes("hauntedFurnitureUnlockDread: 60"));
+  assert.ok(balance.includes("hauntedFurnitureUnlockDread: 0"));
   assert.ok(balance.includes("hauntedFurnitureInfluenceCost: 30"));
   assert.ok(balance.includes("hauntedFurnitureCooldownMs: 25_000"));
   assert.ok(balance.includes("hauntedFurnitureWarningMs: 1_200"));
@@ -1621,7 +1695,7 @@ test("haunted furniture uses plan balance and only damages through a visible, un
   assert.ok(scene.includes("this.applyRemoteDamage(remote, BALANCE.entity.hauntedFurnitureDamage, \"haunted furniture\")"));
 });
 
-test("Explorer snapshots receive temporary furniture warnings but Entity snapshots never receive threat details", () => {
+test("Explorer and Entity snapshots receive the furniture warning through role-owned fields", () => {
   const state = {
     sequence: 70,
     serverTime: 50_000,
@@ -1629,6 +1703,20 @@ test("Explorer snapshots receive temporary furniture warnings but Entity snapsho
     rooms: [],
     noiseDots: [],
     visibleThreats: [{
+      id: "haunt-1",
+      kind: "haunted-furniture",
+      x: 420,
+      y: 300,
+      dx: 1,
+      dy: 0,
+      length: 240,
+      width: 48,
+      state: "warning",
+      warningEndsAt: 51_200,
+      chargeEndsAt: 51_771,
+      expiresAt: 52_221
+    }],
+    entityThreats: [{
       id: "haunt-1",
       kind: "haunted-furniture",
       x: 420,
@@ -1661,6 +1749,9 @@ test("Explorer snapshots receive temporary furniture warnings but Entity snapsho
   assert.equal("visibleThreats" in entity, false);
   assert.equal("players" in entity, false);
   assert.equal("loot" in entity, false);
+  assert.equal(entity.entityThreats[0].kind, "haunted-furniture");
+  assert.equal(entity.entityThreats[0].warningEndsAt, 51_200);
+  assert.equal(entity.entityThreats[0].dx, 1);
   assert.equal(entity.entityResources.hauntedFurnitureCooldownMsRemaining, 25_000);
 });
 
@@ -2017,13 +2108,23 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
 });
 
 test("Entity gameplay thresholds use lifetime Dread while purchases spend the current Dread balance", async () => {
-  const scene = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  const [scene, gameData] = await Promise.all([
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/data/gameData.ts", import.meta.url), "utf8")
+  ]);
   const wispStart = scene.indexOf("private activateEntityWisp(): void");
   const furnitureStart = scene.indexOf("private activateHauntedFurniture(): void");
+  const barricadeStart = scene.indexOf("private activateEntityBarricade(): void");
   const buyStart = scene.indexOf("private buyEntityUpgrade(key: EntityUpgradeKey): void");
   assert.ok(scene.slice(wispStart, furnitureStart).includes("this.entityProgression.dreadEarned < BALANCE.entity.wispUnlockDread"));
   assert.ok(scene.slice(furnitureStart, scene.indexOf("private updateHauntedFurnitureAttack", furnitureStart))
     .includes("this.entityProgression.dreadEarned < BALANCE.entity.hauntedFurnitureUnlockDread"));
+  assert.ok(scene.slice(barricadeStart, scene.indexOf("private updateDoorBarricades", barricadeStart))
+    .includes("this.entityProgression.dreadEarned < BALANCE.entity.barricadeUnlockDread"));
+  assert.ok(gameData.includes("wispUnlockDread: 80"));
+  assert.ok(gameData.includes("hauntedFurnitureUnlockDread: 0"));
+  assert.ok(gameData.includes("barricadeUnlockDread: 60"));
+  assert.ok(gameData.includes("rearrangeRoomsUnlockDread: 200"));
   const purchaseMethod = scene.slice(buyStart, scene.indexOf("private getNoiseExpiryAt", buyStart));
   assert.ok(purchaseMethod.includes("purchaseEntityUpgradeState(this.entityProgression, key, costs[key])"));
   assert.ok(purchaseMethod.includes("this.entityProgression = purchase.state"));
