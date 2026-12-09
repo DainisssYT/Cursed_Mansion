@@ -2645,6 +2645,7 @@ export class ExploreScene extends Phaser.Scene {
       })),
       temporarySpots: this.entityTemporarySpots.map((spot) => ({ ...spot })),
       entityThreats,
+      visibleThreats: entityThreats,
       entityResources: {
         influence: this.entityInfluence,
         influenceCap: this.getEntityInfluenceCap(),
