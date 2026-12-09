@@ -11,7 +11,7 @@ const INPUT_KEYS = Object.freeze([
   "up", "down", "left", "right", "sneak", "sprint", "interact", "drop",
   "flashlight", "map", "buy", "entityPulse",
   "revive", "bandage", "medkit", "buyBandage", "buyMedkit", "summonWisp", "hauntFurniture", "buyLingeringEcho", "buyWispHaste", "buyHauntReach",
-  "buyInfluenceFlow", "buyDeeperReserves", "barricade", "rearrangeRooms", "summonWisp", "hauntFurniture"
+  "buyInfluenceFlow", "buyDeeperReserves", "barricade", "rearrangeRooms"
 ]);
 
 export function normalizeRoomCode(value) {
