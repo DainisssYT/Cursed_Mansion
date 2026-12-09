@@ -3102,6 +3102,8 @@ export class ExploreScene extends Phaser.Scene {
     // nearby walls, or the direction the flashlight is pointing.
     const dropPoint = getDropPosition(this.player.x, this.player.y);
     if (!dropLoot(item, this.networkRoom?.localPlayer.id, dropPoint.x, dropPoint.y)) return;
+    item.x = dropPoint.x;
+    item.y = dropPoint.y;
     item.room = roomIndexAtPosition(
       dropPoint.x, dropPoint.y,
       BALANCE.world.roomWidth, BALANCE.world.roomHeight,
@@ -3374,7 +3376,7 @@ export class ExploreScene extends Phaser.Scene {
 
   private layoutHud(width: number, height: number): void {
     const compact = width < 600, mapCompact = this.mapOpen && width < 400;
-    const panelWidth = Math.min(width - 20, compact ? (mapCompact ? 166 : 210) : 296);
+    const panelWidth = Math.min(width - 20, compact ? (mapCompact ? 190 : 210) : 296);
     const rows = this.networkRoom ? (mapCompact ? 5 : 6) : 5;
     const font = compact ? (mapCompact ? 9 : 10) : 12, rowHeight = font + 3;
     this.hudHealthOffset = 8 + rows * rowHeight + 3;
@@ -3439,7 +3441,7 @@ export class ExploreScene extends Phaser.Scene {
     this.hudHealthText.setText(healthLabel);
     this.hudStaminaText.setText("STAMINA  " + Math.round(this.stamina) + "%  ·  " + this.lastMode.toUpperCase());
     const compact = this.scale.width < 600;
-    const panelWidth = Math.min(this.scale.width - 20, compact ? (mapCompact ? 166 : 210) : 296);
+    const panelWidth = Math.min(this.scale.width - 20, compact ? (mapCompact ? 190 : 210) : 296);
     this.drawHudBars(panelWidth, 10, 10);
   }
 
