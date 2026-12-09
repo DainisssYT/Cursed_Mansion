@@ -36,8 +36,8 @@ The Entity gets a separate overhead scene showing the generated room layout, doo
 - Space / click Echo Pulse: Entity ability; costs 30 Influence and briefly marks the loudest active noise trace.
 - Q / click Summon Wisp: Entity ability; unlocks at 80 Dread and costs 40 Influence.
 - F / click Haunted Furniture: Entity ability; available from match start and costs 30 Influence.
-- B / click Barricade: Entity ability; available from match start and costs 20 Influence.
-- B / click Barricade: Entity ability; available from match start and costs 20 Influence.
+- B / click Barricade: Entity ability; unlocks at 60 Dread and costs 20 Influence.
+- B / click Barricade: Entity ability; unlocks at 60 Dread and costs 20 Influence.
 - U: open/close the Dread upgrade panel; 1 / 2 / 3 buy each one-time match sidegrade; 4 / 5 buy Stronger Influence Flow / Deeper Reserves.
 - B: buy the sealed-wing key while standing at the van.
 - M: toggle the explored-room map.
