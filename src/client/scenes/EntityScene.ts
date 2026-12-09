@@ -194,7 +194,7 @@ export class EntityScene extends Phaser.Scene {
       letterSpacing: 2
     }).setOrigin(1, 0).setScrollFactor(0).setDepth(40);
 
-    this.infoText = this.addReadableText(22, 50, "OVERHEAD MAP  ·  NOISE TRACES ONLY", {
+    this.infoText = this.addReadableText(22, 50, "ROOMS + FURNITURE  ·  NOISE + OWN SPIRITS", {
       fontFamily: "Arial, sans-serif",
       fontSize: "11px",
       color: "#ba7770",
