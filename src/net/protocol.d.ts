@@ -4,6 +4,7 @@ export const MAX_EXPLORERS: number;
 export const ROLES: Readonly<{
   EXPLORER: "explorer";
   ENTITY: "entity";
+  PENDING: "pending";
 }>;
 
 export interface InputKeys {
@@ -31,6 +32,8 @@ export interface InputKeys {
   buyHauntReach?: boolean;
   buyInfluenceFlow?: boolean;
   buyDeeperReserves?: boolean;
+  barricade?: boolean;
+  rearrangeRooms?: boolean;
 }
 
 export interface NetworkInputMessage {
@@ -43,17 +46,27 @@ export interface NetworkInputMessage {
 export function normalizeRoomCode(value: unknown): string | null;
 export function generateRoomCode(random?: () => number): string;
 export function roomPeerId(roomCode: unknown): string | null;
-export function createJoinMessage(role: "explorer" | "entity", displayName: string): {
+export function createJoinMessage(displayName: string): {
   version: number;
   type: "join";
-  role: "explorer" | "entity";
+  displayName: string;
+};
+export function createJoinMessage(legacyRole: "explorer" | "entity", displayName: string): {
+  version: number;
+  type: "join";
   displayName: string;
 } | null;
+export function createReadyMessage(ready?: boolean): { version: number; type: "ready"; ready: boolean };
+export function isValidReadyMessage(message: unknown): boolean;
+export function createStartMessage(): { version: number; type: "start" };
+export function isValidStartMessage(message: unknown): boolean;
+export function createRoleAssignmentMessage(role: "explorer" | "entity"): { version: number; type: "role-assignment"; role: "explorer" | "entity" } | null;
+export function isValidRoleAssignmentMessage(message: unknown): boolean;
 export function createInputMessage(sequence: number, keys?: InputKeys): NetworkInputMessage | null;
 export function isValidInputMessage(message: unknown): message is NetworkInputMessage;
 export function isValidJoinMessage(message: unknown): boolean;
 export function assignAvailableRole(
   players: Array<{ role?: string }> | null | undefined,
   requestedRole: string
-): "explorer" | "entity" | null;
+): "pending" | "explorer" | "entity" | null;
 export function createRoleFilteredSnapshot(state: Record<string, unknown>, viewerRole: string): Record<string, unknown> | null;

@@ -3,7 +3,8 @@ export const ROOM_CODE_LENGTH = 4;
 export const MAX_EXPLORERS = 3;
 export const ROLES = Object.freeze({
   EXPLORER: "explorer",
-  ENTITY: "entity"
+  ENTITY: "entity",
+  PENDING: "pending"
 });
 
 const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -11,7 +12,7 @@ const INPUT_KEYS = Object.freeze([
   "up", "down", "left", "right", "sneak", "sprint", "interact", "drop",
   "flashlight", "map", "buy", "entityPulse",
   "revive", "bandage", "medkit", "buyBandage", "buyMedkit", "summonWisp", "hauntFurniture", "buyLingeringEcho", "buyWispHaste", "buyHauntReach",
-  "buyInfluenceFlow", "buyDeeperReserves"
+  "buyInfluenceFlow", "buyDeeperReserves", "barricade", "rearrangeRooms"
 ]);
 
 export function normalizeRoomCode(value) {
@@ -45,12 +46,14 @@ function safeDisplayName(value) {
   return name || "Explorer";
 }
 
-export function createJoinMessage(role, displayName) {
-  if (!isRole(role)) return null;
+export function createJoinMessage(roleOrDisplayName, legacyDisplayName) {
+  // Accept the old call shape for compatibility, but never transmit a
+  // requested role. The host assigns every joining player's role.
+  if (legacyDisplayName !== undefined && !isRole(roleOrDisplayName)) return null;
+  const displayName = legacyDisplayName ?? roleOrDisplayName;
   return {
     version: NETWORK_PROTOCOL_VERSION,
     type: "join",
-    role,
     displayName: safeDisplayName(displayName)
   };
 }
@@ -79,6 +82,36 @@ export function isValidInputMessage(message) {
   return INPUT_KEYS.every((key) => typeof message.keys[key] === "boolean");
 }
 
+export function createReadyMessage(ready = true) {
+  return { version: NETWORK_PROTOCOL_VERSION, type: "ready", ready: ready === true };
+}
+export function isValidReadyMessage(message) {
+  return Boolean(message && typeof message === "object" && !Array.isArray(message) &&
+    message.version === NETWORK_PROTOCOL_VERSION && message.type === "ready" &&
+    Object.keys(message).every((key) => ["version", "type", "ready"].includes(key)) &&
+    typeof message.ready === "boolean");
+}
+export function createStartMessage() {
+  return { version: NETWORK_PROTOCOL_VERSION, type: "start" };
+}
+export function isValidStartMessage(message) {
+  return Boolean(message && typeof message === "object" && !Array.isArray(message) &&
+    message.version === NETWORK_PROTOCOL_VERSION && message.type === "start" &&
+    Object.keys(message).every((key) => ["version", "type"].includes(key)));
+}
+
+export function createRoleAssignmentMessage(role) {
+  if (!isRole(role)) return null;
+  return { version: NETWORK_PROTOCOL_VERSION, type: "role-assignment", role };
+}
+
+export function isValidRoleAssignmentMessage(message) {
+  return Boolean(message && typeof message === "object" && !Array.isArray(message) &&
+    message.version === NETWORK_PROTOCOL_VERSION && message.type === "role-assignment" &&
+    Object.keys(message).every((key) => ["version", "type", "role"].includes(key)) &&
+    isRole(message.role));
+}
+
 export function isValidJoinMessage(message) {
   return Boolean(
     message &&
@@ -86,8 +119,7 @@ export function isValidJoinMessage(message) {
     !Array.isArray(message) &&
     message.version === NETWORK_PROTOCOL_VERSION &&
     message.type === "join" &&
-    Object.keys(message).every((key) => ["version", "type", "role", "displayName"].includes(key)) &&
-    isRole(message.role) &&
+    Object.keys(message).every((key) => ["version", "type", "displayName"].includes(key)) &&
     typeof message.displayName === "string" &&
     message.displayName.length > 0 &&
     message.displayName.length <= 20
@@ -97,11 +129,15 @@ export function isValidJoinMessage(message) {
 // Host-side seat assignment. The host must call this before accepting a
 // connection and store the returned role; clients never assign their own ID.
 export function assignAvailableRole(players, requestedRole) {
-  if (!isRole(requestedRole)) return null;
   const list = Array.isArray(players) ? players : [];
+  if (requestedRole === ROLES.PENDING) {
+    // One host plus at most three guest candidates fits the existing four-seat
+    // architecture: one Entity and up to three Explorers including the host.
+    return list.length < MAX_EXPLORERS + 1 ? ROLES.PENDING : null;
+  }
+  if (!isRole(requestedRole)) return null;
   const entityCount = list.filter((player) => player?.role === ROLES.ENTITY).length;
   const explorerCount = list.filter((player) => player?.role === ROLES.EXPLORER).length;
-
   if (requestedRole === ROLES.ENTITY) return entityCount === 0 ? ROLES.ENTITY : null;
   return explorerCount < MAX_EXPLORERS ? ROLES.EXPLORER : null;
 }
@@ -135,7 +171,9 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
     sequence: Number.isSafeInteger(state.sequence) && state.sequence >= 0 ? state.sequence : 0,
     serverTime: Number.isFinite(state.serverTime) ? state.serverTime : 0,
     remainingMs: Number.isFinite(state.remainingMs) ? Math.max(0, state.remainingMs) : 0,
-    rooms: pickList(state.rooms, ["id", "name", "row", "column", "wing"]),
+    rooms: pickList(state.rooms, ["id", "name", "row", "column", "wing", "index", "type", "shape", "locked", "unfamiliar", "exitCount"]),
+    doors: pickList(state.doors, ["id", "from", "to", "direction", "orientation", "kind", "open", "locked", "barricadedUntil", "x", "y", "width"]),
+    worldSeed: Number.isSafeInteger(state.worldSeed) ? state.worldSeed >>> 0 : 0,
     noiseDots: pickList(state.noiseDots, ["id", "x", "y", "intensity", "expiresAt"])
   };
 
@@ -161,7 +199,8 @@ export function createRoleFilteredSnapshot(state, viewerRole) {
       "influence", "influenceCap", "dread", "dreadEarned",
       "lingeringEcho", "wispHaste", "hauntReach",
       "influenceFlowLevel", "deeperReservesLevel",
-      "wispCooldownMsRemaining", "hauntedFurnitureCooldownMsRemaining"
+      "wispCooldownMsRemaining", "hauntedFurnitureCooldownMsRemaining",
+      "barricadeCooldownMsRemaining", "rearrangeRoomsCooldownMsRemaining"
     ]);
     snapshot.gameEnded = state.gameEnded === true;
   }

@@ -22,7 +22,7 @@ The current code uses src/client/scenes for the menu, online lobby, and Explorer
 
 ## Networking foundation
 
-The networking layer is split into two parts: `src/net/protocol.js` contains engine-independent room-code, message-validation, seat-assignment, and role-filtering rules; `src/net/peerRoom.js` adapts those rules to PeerJS data connections without depending on Phaser. PeerJS 1.5.5 uses its public PeerServer Cloud for signaling by default; it brokers WebRTC connections, while the host browser remains the game authority.
+The networking layer is split into two parts: `src/net/protocol.js` contains engine-independent room-code, message-validation, seat-assignment, host role-assignment, and role-filtering rules; `src/net/peerRoom.js` adapts those rules to PeerJS data connections without depending on Phaser. Join messages never include a requested role. New guests enter a pending seat, and the host assigns one connected guest as Entity while the other guests become Explorers. The host must remain an Explorer because its browser owns the authoritative world simulation; the Entity is therefore a separate guest client. PeerJS 1.5.5 uses its public PeerServer Cloud for signaling by default; it brokers WebRTC connections, while the host browser remains the game authority.
 
 Clients send input requests only (movement/action keys and a sequence number). The host must associate each connection with a host-assigned player ID, validate every message, simulate movement and actions, and never trust client-supplied position, health, inventory, money, or progression values.
 
@@ -81,3 +81,15 @@ Peer-to-peer calls may fail on restricted school, mobile, or corporate networks.
 ## Match-only Entity passive upgrades
 
 The host stores Entity passive levels in the match-scoped `EntityProgressionState`: Stronger Influence Flow (three levels) and Deeper Reserves (two levels). Their cost arrays and per-level effects are defined in `src/data/gameData.ts`. The Entity client sends only rising-edge purchase requests (`buyInfluenceFlow`, `buyDeeperReserves`); the host validates current Dread, level cap, and round state before changing progression. The host alone applies the increased Influence regeneration and cap. The Entity snapshot allowlist contains only `influenceFlowLevel` and `deeperReservesLevel` alongside the resulting Influence value/cap; Explorer snapshots never include Entity progression. Restarting a match creates a fresh progression state, so no passive level persists between matches.
+
+
+## Procedural layout and seed synchronization
+
+The optional seeded floor generator lives in `src/game/worldLayout.js`. It keeps the existing fixed-size room grid and creates a deterministic connected graph with closed doors, optional loops, two-exit corridors, three-exit T-junctions and a locked room. The pure `getRoomPassageGeometry` helper calculates each corridor's floor arms and collision boundaries; the 100-seed regression sweep verifies the T-junction walls leave all three arms open. The online host chooses one uint32 seed in the lobby; `PeerRoom` carries that seed in the welcome handshake so every browser generates the same layout locally. The host remains authoritative for door-state changes and includes the current door list in role-filtered snapshots.
+
+The common snapshot may describe room and door layout, but the Entity snapshot must continue to exclude Explorer positions, loot, inventory, health and other Explorer-only data. Future Barricade and room-swap abilities should be host-authoritative and must never weaken that privacy boundary. See [UNPLANNED_FEATURES.md](./UNPLANNED_FEATURES.md) for the owner-requested extension that is outside Development Plan v2.
+
+
+## Host-authoritative room rearrangement
+
+The Entity's plan-aligned Rearrange Rooms action is requested as an edge-triggered input. The host alone selects a far-apart pair of currently unoccupied rooms with matching exit counts, swaps their room templates and uncollected loot, updates the locked-room door set, clears their shared discovery state, and broadcasts the new room/door snapshot. Doorway geometry stays attached to its grid cell to preserve the connected graph. Explorer coordinates are used only by the host occupancy check and are never included in Entity snapshots.

@@ -86,10 +86,9 @@ export class MenuScene extends Phaser.Scene {
       letterSpacing: 3
     }).setOrigin(0.5);
 
-    this.addMenuButton(centerX, height * 0.62, 250, 42, "SOLO TRAINING RUN", () => this.startRun(), 0x8c704d);
-    this.addMenuButton(centerX, height * 0.72, 230, 38, "CREATE ONLINE ROOM", () => this.startNetworkLobby("host"), 0x6f5842);
-    this.addMenuButton(centerX, height * 0.82, 230, 38, "JOIN AS EXPLORER", () => this.startNetworkLobby("join"), 0x514b55);
-    this.addMenuButton(centerX, height * 0.91, 230, 38, "JOIN AS ENTITY", () => this.startNetworkLobby("join-entity"), 0x59444f);
+    this.addMenuButton(centerX, height * 0.64, 250, 42, "SOLO TRAINING RUN", () => this.startRun(), 0x8c704d);
+    this.addMenuButton(centerX, height * 0.76, 230, 38, "CREATE ONLINE ROOM", () => this.startNetworkLobby("host"), 0x6f5842);
+    this.addMenuButton(centerX, height * 0.87, 230, 38, "JOIN LOBBY", () => this.startNetworkLobby("join"), 0x514b55);
 
     this.addReadableText(centerX, height * 0.98, "12 ROOMS  •  ENTITY MODE IN EARLY DEVELOPMENT", {
       fontFamily: "Arial, sans-serif",
@@ -103,7 +102,7 @@ export class MenuScene extends Phaser.Scene {
     this.scale.on("resize", () => this.scene.restart());
   }
 
-  private startNetworkLobby(mode: "host" | "join" | "join-entity"): void {
+  private startNetworkLobby(mode: "host" | "join"): void {
     this.scene.start("NetworkLobbyScene", { mode });
   }
 

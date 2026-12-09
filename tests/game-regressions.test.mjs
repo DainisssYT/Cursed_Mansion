@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { ROOMS } from "../src/data/rooms.js";
-import { isValidRoomGrid, roomIndexAtPosition } from "../src/game/worldLayout.js";
+import { generateWorldLayout, getReachableRoomIndices, getRoomPassageGeometry, isValidRoomGrid, roomIndexAtPosition, swapGeneratedRooms } from "../src/game/worldLayout.js";
 import {
   buildVisibilityPolygon,
   castRayToWall,
@@ -50,6 +50,12 @@ import {
   assignAvailableRole,
   createInputMessage,
   createJoinMessage,
+  createReadyMessage,
+  createStartMessage,
+  createRoleAssignmentMessage,
+  isValidRoleAssignmentMessage,
+  isValidReadyMessage,
+  isValidStartMessage,
   createRoleFilteredSnapshot,
   generateRoomCode,
   isValidInputMessage,
@@ -146,6 +152,165 @@ test("the mansion data fills a unique 4 by 3 room grid", () => {
   assert.equal(ROOMS.filter((room) => room.wing === "Sealed Wing").length, 3);
 });
 
+test("seeded mansion layouts are deterministic and include connected room types", () => {
+  const config = {
+    columns,
+    rows,
+    roomWidth,
+    roomHeight,
+    doorWidth: 80,
+    gateColumn: columns - 1
+  };
+  const layout = generateWorldLayout(123456, ROOMS, config);
+  assert.deepEqual(generateWorldLayout(123456, ROOMS, config), layout);
+  assert.equal(layout.rooms.length, ROOMS.length);
+  assert.ok(layout.rooms.some((room) => room.type === "corridor"));
+  assert.ok(layout.rooms.some((room) => room.type === "t-junction" && room.exitCount === 3));
+  assert.ok(layout.rooms.filter((room) => room.type === "corridor").every((room) => room.exitCount === 2));
+  assert.ok(layout.rooms.some((room) => room.type === "locked" && room.locked));
+  assert.ok(layout.doors.every((door) => door.open === false));
+  assert.ok(layout.doors.some((door) => door.kind === "gate" && door.locked));
+  assert.equal(layout.entranceRoomIndex, 9);
+  assert.deepEqual(getReachableRoomIndices(layout, () => true), ROOMS.map((_, index) => index));
+  assert.notDeepEqual(
+    generateWorldLayout(7654321, ROOMS, config).doors.map((door) => door.id),
+    layout.doors.map((door) => door.id)
+  );
+});
+
+test("room rearrangement swaps templates, moves the locked-room rule, and preserves connected reachability", () => {
+  const layout = generateWorldLayout(20261208, ROOMS, {
+    columns, rows, roomWidth, roomHeight, doorWidth: 80, gateColumn: columns - 1
+  });
+  const firstIndex = layout.rooms.findIndex((room, index) =>
+    layout.rooms.some((other, otherIndex) => otherIndex > index && other.exitCount === room.exitCount)
+  );
+  const secondIndex = layout.rooms.findIndex((room, index) =>
+    index > firstIndex && room.exitCount === layout.rooms[firstIndex].exitCount
+  );
+  assert.ok(firstIndex >= 0 && secondIndex >= 0, "seed has two rooms with a compatible passage count");
+  const first = { id: layout.rooms[firstIndex].id, name: layout.rooms[firstIndex].name, wing: layout.rooms[firstIndex].wing };
+  const second = { id: layout.rooms[secondIndex].id, name: layout.rooms[secondIndex].name, wing: layout.rooms[secondIndex].wing };
+  const firstPosition = { column: layout.rooms[firstIndex].column, row: layout.rooms[firstIndex].row };
+  const secondPosition = { column: layout.rooms[secondIndex].column, row: layout.rooms[secondIndex].row };
+  const result = swapGeneratedRooms(layout, firstIndex, secondIndex, false);
+  assert.ok(result);
+  assert.deepEqual(
+    { id: layout.rooms[firstIndex].id, name: layout.rooms[firstIndex].name, wing: layout.rooms[firstIndex].wing },
+    second
+  );
+  assert.deepEqual(
+    { id: layout.rooms[secondIndex].id, name: layout.rooms[secondIndex].name, wing: layout.rooms[secondIndex].wing },
+    first
+  );
+  assert.deepEqual(
+    { column: layout.rooms[firstIndex].column, row: layout.rooms[firstIndex].row },
+    firstPosition
+  );
+  assert.deepEqual(
+    { column: layout.rooms[secondIndex].column, row: layout.rooms[secondIndex].row },
+    secondPosition
+  );
+  assert.equal(layout.rooms[firstIndex].unfamiliar, true);
+  assert.equal(layout.rooms[secondIndex].unfamiliar, true);
+  assert.equal(layout.doors.filter((door) => door.kind === "gate").every((door) => door.locked), true);
+  const reachable = getReachableRoomIndices(layout, () => true);
+  assert.equal(reachable.length, ROOMS.length);
+  assert.ok(reachable.includes(3), "gallery relic location remains reachable after a swap");
+  assert.ok(reachable.includes(11), "chapel relic location remains reachable after a swap");
+  assert.equal(swapGeneratedRooms(layout, firstIndex, firstIndex, false), null);
+  assert.equal(swapGeneratedRooms(layout, -1, secondIndex, false), null);
+  const incompatibleIndex = layout.rooms.findIndex((room) => room.exitCount !== layout.rooms[firstIndex].exitCount);
+  if (incompatibleIndex >= 0) assert.equal(swapGeneratedRooms(layout, firstIndex, incompatibleIndex, false), null);
+});
+
+test("room rearrangement keeps the gate open after key purchase", () => {
+  const layout = generateWorldLayout(303, ROOMS, {
+    columns, rows, roomWidth, roomHeight, doorWidth: 80, gateColumn: columns - 1
+  });
+  for (const door of layout.doors) {
+    if (door.kind === "gate") {
+      door.open = true;
+      door.locked = false;
+    }
+  }
+  const firstIndex = layout.rooms.findIndex((room, index) =>
+    layout.rooms.some((other, otherIndex) => otherIndex > index && other.exitCount === room.exitCount)
+  );
+  const secondIndex = layout.rooms.findIndex((room, index) =>
+    index > firstIndex && room.exitCount === layout.rooms[firstIndex].exitCount
+  );
+  assert.ok(firstIndex >= 0 && secondIndex >= 0);
+  assert.ok(swapGeneratedRooms(layout, firstIndex, secondIndex, true));
+  assert.ok(layout.doors.filter((door) => door.kind === "gate").every((door) => door.open && !door.locked));
+  assert.equal(getReachableRoomIndices(layout, () => true).length, ROOMS.length);
+});
+
+test("many seeds always leave both relic rooms reachable after required locks are unlocked", () => {
+  const config = { columns, rows, roomWidth, roomHeight, gateColumn: columns - 1 };
+  for (let seed = 0; seed < 100; seed += 1) {
+    const layout = generateWorldLayout(seed, ROOMS, config);
+    const junctionIndex = layout.rooms.findIndex((room) => room.type === "t-junction");
+    assert.ok(junctionIndex >= 0 && layout.rooms[junctionIndex].exitCount === 3, "seed " + seed + " has a true T-junction");
+    const junctionGeometry = getRoomPassageGeometry(layout, junctionIndex);
+    assert.equal(junctionGeometry.floorRects.length, 2, "seed " + seed + " T-junction has three joined floor arms");
+    assert.equal(junctionGeometry.wallRects.length, 7, "seed " + seed + " T-junction has correctly opened collision walls");
+    for (const room of layout.rooms.filter((entry) => entry.type === "corridor")) {
+      assert.equal(room.exitCount, 2, "seed " + seed + " corridors have exactly two exits");
+      assert.ok(getRoomPassageGeometry(layout, room.index).floorRects.length >= 1);
+    }
+    const reachable = getReachableRoomIndices(layout, () => true);
+    assert.ok(reachable.includes(3), "gallery relic room must be reachable for seed " + seed);
+    assert.ok(reachable.includes(11), "chapel relic room must be reachable for seed " + seed);
+    assert.equal(reachable.length, ROOMS.length);
+    assert.ok(layout.doors.some((door) => door.kind === "gate"));
+  }
+});
+
+test("corridor and T-junction geometry has connected floors and collision walls", () => {
+  const corridorLayout = {
+    roomWidth: 420,
+    roomHeight: 300,
+    rooms: [
+      { index: 0, column: 0, row: 0, type: "normal" },
+      { index: 1, column: 1, row: 0, type: "corridor" },
+      { index: 2, column: 2, row: 0, type: "normal" }
+    ],
+    doors: [{ from: 0, to: 1 }, { from: 1, to: 2 }]
+  };
+  const corridor = getRoomPassageGeometry(corridorLayout, 1);
+  assert.deepEqual(new Set(corridor.connectedSides), new Set(["west", "east"]));
+  assert.equal(corridor.floorRects.length, 1);
+  assert.equal(corridor.floorRects[0].width, 420 - 40);
+  assert.equal(corridor.floorRects[0].height, 76);
+  assert.equal(corridor.wallRects.length, 2);
+  assert.ok(corridor.wallRects.every((wall) => wall.width > 300 && wall.height === 20));
+
+  const junctionLayout = {
+    roomWidth: 420,
+    roomHeight: 300,
+    rooms: [
+      { index: 0, column: 0, row: 0, type: "normal" },
+      { index: 1, column: 1, row: 0, type: "normal" },
+      { index: 2, column: 2, row: 0, type: "normal" },
+      { index: 3, column: 0, row: 1, type: "normal" },
+      { index: 4, column: 1, row: 1, type: "t-junction" },
+      { index: 5, column: 2, row: 1, type: "normal" },
+      { index: 6, column: 0, row: 2, type: "normal" },
+      { index: 7, column: 1, row: 2, type: "normal" },
+      { index: 8, column: 2, row: 2, type: "normal" }
+    ],
+    doors: [{ from: 1, to: 4 }, { from: 4, to: 7 }, { from: 4, to: 5 }]
+  };
+  const junction = getRoomPassageGeometry(junctionLayout, 4);
+  assert.deepEqual(new Set(junction.connectedSides), new Set(["north", "south", "east"]));
+  assert.equal(junction.floorRects.length, 2);
+  assert.equal(junction.wallRects.length, 7);
+  assert.ok(junction.floorRects.some((rect) => rect.height === 76 && rect.width === 228));
+  assert.ok(junction.floorRects.some((rect) => rect.width === 76 && rect.height === 260));
+  assert.equal(getRoomPassageGeometry(junctionLayout, 0), null);
+});
+
 test("room indexing works across all rows and columns", () => {
   assert.equal(roomIndexAtPosition(210, 150, roomWidth, roomHeight, columns, rows), 0);
   assert.equal(roomIndexAtPosition(1_050, 450, roomWidth, roomHeight, columns, rows), 6);
@@ -215,11 +380,11 @@ test("all scene-created text has a shared readable padding wrapper", async () =>
   }
 });
 
-test("text padding adds top clearance and preserves larger existing padding", () => {
-  assert.deepEqual(withReadableTextPadding({ fontSize: "12px" }).padding, { x: 0, y: 10 });
-  assert.deepEqual(withReadableTextPadding({ padding: { x: 5, y: 3 } }).padding, { x: 5, y: 10 });
-  assert.deepEqual(withReadableTextPadding({ padding: { x: 4, y: 14 } }).padding, { x: 4, y: 14 });
-  assert.deepEqual(withReadableTextPadding({ padding: 12 }).padding, { x: 12, y: 12 });
+test("text padding uses Phaser's edge fields and preserves larger existing padding", () => {
+  assert.deepEqual(withReadableTextPadding({ fontSize: "12px" }).padding, { left: 0, right: 0, top: 14, bottom: 10 });
+  assert.deepEqual(withReadableTextPadding({ padding: { x: 5, y: 3 } }).padding, { left: 5, right: 5, top: 14, bottom: 10 });
+  assert.deepEqual(withReadableTextPadding({ padding: { left: 4, right: 6, top: 16, bottom: 12 } }).padding, { left: 4, right: 6, top: 16, bottom: 12 });
+  assert.deepEqual(withReadableTextPadding({ padding: 12 }).padding, { left: 12, right: 12, top: 14, bottom: 12 });
 });
 
 test("keyboard and button restart share one guarded restart path and reset the run state", async () => {
@@ -346,9 +511,10 @@ test("room codes are four letters, normalized, and produce stable PeerJS IDs", (
 test("network join and input messages are versioned and contain requests, not authority", () => {
   const join = createJoinMessage(ROLES.EXPLORER, "  Player One  ");
   assert.equal(join.version, 1);
-  assert.equal(join.role, ROLES.EXPLORER);
+  assert.equal("role" in join, false);
   assert.equal(join.displayName, "Player One");
   assert.equal(isValidJoinMessage(join), true);
+  assert.equal(isValidJoinMessage({ ...join, role: ROLES.ENTITY }), false);
   assert.equal(isValidJoinMessage({ ...join, playerId: "forged" }), false);
   assert.equal(isValidJoinMessage(createJoinMessage("spectator", "Someone")), false);
 
@@ -359,7 +525,7 @@ test("network join and input messages are versioned and contain requests, not au
     sneak: false, sprint: true, interact: false, drop: true,
     flashlight: false, map: false, buy: false, entityPulse: false, summonWisp: false,
     hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
-    buyInfluenceFlow: false, buyDeeperReserves: false,
+    buyInfluenceFlow: false, buyDeeperReserves: false, barricade: false, rearrangeRooms: false,
     revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false
   });
   assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
@@ -370,12 +536,14 @@ test("network join and input messages are versioned and contain requests, not au
   assert.equal(isValidInputMessage({ ...input, sequence: -1 }), false);
 });
 
-test("host role assignment allows one Entity and up to three Explorers", () => {
-  const players = [{ role: ROLES.ENTITY }, { role: ROLES.EXPLORER }, { role: ROLES.EXPLORER }];
-  assert.equal(assignAvailableRole(players, ROLES.ENTITY), null);
-  assert.equal(assignAvailableRole(players, ROLES.EXPLORER), ROLES.EXPLORER);
-  assert.equal(assignAvailableRole([...players, { role: ROLES.EXPLORER }], ROLES.EXPLORER), null);
+test("all joining seats start pending and the host assigns the Entity", () => {
+  const players = [{ role: ROLES.EXPLORER }];
+  assert.equal(assignAvailableRole(players, ROLES.PENDING), ROLES.PENDING);
+  assert.equal(assignAvailableRole([...players, { role: ROLES.PENDING }, { role: ROLES.PENDING }], ROLES.PENDING), ROLES.PENDING);
+  assert.equal(assignAvailableRole([...players, { role: ROLES.PENDING }, { role: ROLES.PENDING }, { role: ROLES.PENDING }], ROLES.PENDING), null);
   assert.equal(assignAvailableRole(players, "observer"), null);
+  assert.equal(isValidRoleAssignmentMessage(createRoleAssignmentMessage(ROLES.ENTITY)), true);
+  assert.equal(isValidRoleAssignmentMessage(createRoleAssignmentMessage(ROLES.PENDING)), false);
 });
 
 test("Entity snapshots contain noise and temporary spots but never live Explorer coordinates", () => {
@@ -418,6 +586,7 @@ test("PeerJS host and guest establish a room and exchange host-authoritative inp
     displayName: "Host",
     peerFactory: (id) => new FakePeer(id),
     codeFactory: () => "MANS".replace("M", "A"),
+    worldSeed: 4022026,
     callbacks: { onInput: (input) => inputs.push(input) }
   });
 
@@ -430,8 +599,14 @@ test("PeerJS host and guest establish a room and exchange host-authoritative inp
     callbacks: { onSnapshot: (snapshot) => snapshots.push(snapshot) }
   });
 
-  assert.equal(guest.localPlayer.role, ROLES.EXPLORER);
+  assert.equal(guest.localPlayer.role, ROLES.PENDING);
+  assert.equal(host.worldSeed, 4022026);
+  assert.equal(guest.worldSeed, 4022026);
   assert.equal(host.getPlayers().length, 2);
+  assert.equal(host.assignEntity(guest.localPlayer.id), true);
+  assert.equal(guest.localPlayer.role, ROLES.ENTITY);
+  assert.equal(guest.sendReady(true), true);
+  assert.equal(host.startGame(), true);
   assert.equal(guest.sendInput({ up: true, sprint: true }), true);
   assert.equal(inputs.length, 1);
   assert.deepEqual(inputs[0].keys.up, true);
@@ -448,7 +623,9 @@ test("PeerJS host and guest establish a room and exchange host-authoritative inp
     sequence: 1,
     serverTime: 100,
     remainingMs: 200_000,
-    rooms: [],
+    rooms: [{ id: "foyer", name: "Entrance Hall", column: 0, row: 0, type: "t-junction" }],
+    doors: [{ id: "door-0-1", from: 0, to: 1, orientation: "vertical", open: true, locked: false, x: 420, y: 150 }],
+    worldSeed: 4022026,
     players: [
       { id: host.localPlayer.id, name: "Host", x: 100, y: 120, health: 100 },
       { id: guest.localPlayer.id, name: "Guest", x: 140, y: 120, health: 100 }
@@ -457,32 +634,85 @@ test("PeerJS host and guest establish a room and exchange host-authoritative inp
   };
   assert.equal(host.broadcastSnapshot(state), 1);
   assert.equal(snapshots.length, 1);
-  assert.equal(snapshots[0].players.length, 2);
+  assert.equal("players" in snapshots[0], false);
+  assert.equal(snapshots[0].worldSeed, 4022026);
+  assert.equal(snapshots[0].rooms[0].type, "t-junction");
+  assert.equal(snapshots[0].doors[0].open, true);
 
   guest.close();
   assert.equal(host.getPlayers().length, 1);
   host.close();
 });
 
-test("PeerJS rooms reject a second Entity role instead of silently assigning it", async () => {
+test("multiplayer lobby waits for guest Ready and host Start; Entity role is host-assigned", async () => {
+  FakePeer.peers.clear();
+  let starts = 0;
+  const host = await PeerRoom.createHost({
+    role: ROLES.EXPLORER, displayName: "Host",
+    peerFactory: (id) => new FakePeer(id), codeFactory: () => "RDYY"
+  });
+  const guest = await PeerRoom.join({
+    roomCode: host.roomCode, role: ROLES.EXPLORER, displayName: "Guest",
+    peerFactory: (id) => new FakePeer(id), callbacks: { onStart: () => starts++ }
+  });
+
+  assert.equal(host.getPlayers().length, 2);
+  assert.equal(host.getPlayers().find((player) => player.displayName === "Guest").role, ROLES.PENDING);
+  assert.equal(host.getPlayers().find((player) => player.displayName === "Guest").ready, false);
+  assert.equal(isValidReadyMessage(createReadyMessage(true)), true);
+  assert.equal(isValidReadyMessage({ ...createReadyMessage(true), extra: 1 }), false);
+  assert.equal(isValidStartMessage(createStartMessage()), true);
+  assert.equal(guest.sendReady(true), true);
+  assert.equal(host.getPlayers().find((player) => player.displayName === "Guest").ready, true);
+  assert.equal(starts, 0);
+  assert.equal(host.startGame(), false);
+  assert.equal(host.assignEntity(guest.localPlayer.id), true);
+  assert.equal(guest.localPlayer.role, ROLES.ENTITY);
+  assert.equal(host.startGame(), true);
+  assert.equal(starts, 1);
+  assert.equal(host.startGame(), false);
+
+  guest.close();
+  host.close();
+});
+
+test("joiners cannot choose their own role and the host can move the Entity assignment", async () => {
   FakePeer.peers.clear();
   const host = await PeerRoom.createHost({
-    role: ROLES.ENTITY,
-    displayName: "Entity",
+    role: ROLES.EXPLORER,
+    displayName: "Host",
     peerFactory: (id) => new FakePeer(id),
     codeFactory: () => "WXYZ"
   });
+  const first = await PeerRoom.join({
+    roomCode: host.roomCode, role: ROLES.ENTITY, displayName: "First",
+    peerFactory: (id) => new FakePeer(id)
+  });
+  const second = await PeerRoom.join({
+    roomCode: host.roomCode, role: ROLES.EXPLORER, displayName: "Second",
+    peerFactory: (id) => new FakePeer(id)
+  });
 
-  await assert.rejects(
-    PeerRoom.join({
-      roomCode: host.roomCode,
-      role: ROLES.ENTITY,
-      displayName: "Impostor",
-      peerFactory: (id) => new FakePeer(id)
-    }),
-    /already has an Entity/
-  );
-  assert.equal(host.getPlayers().length, 1);
+  assert.equal(first.localPlayer.role, ROLES.PENDING);
+  assert.equal(second.localPlayer.role, ROLES.PENDING);
+  assert.equal(host.assignEntity(first.localPlayer.id), true);
+  assert.equal(first.localPlayer.role, ROLES.ENTITY);
+  assert.equal(second.localPlayer.role, ROLES.EXPLORER);
+  assert.equal(host.assignEntity(second.localPlayer.id), true);
+  assert.equal(first.localPlayer.role, ROLES.EXPLORER);
+  assert.equal(second.localPlayer.role, ROLES.ENTITY);
+
+  const lateJoiner = await PeerRoom.join({
+    roomCode: host.roomCode, role: ROLES.ENTITY, displayName: "Late Joiner",
+    peerFactory: (id) => new FakePeer(id)
+  });
+  assert.equal(lateJoiner.localPlayer.role, ROLES.EXPLORER);
+  assert.equal(host.getPlayers().find((player) => player.id === lateJoiner.localPlayer.id).role, ROLES.EXPLORER);
+  assert.equal(host.assignEntity(host.localPlayer.id), false);
+
+  lateJoiner.close();
+  first.close();
+  second.close();
   host.close();
 });
 
@@ -503,6 +733,7 @@ test("PeerJS broadcasts an Entity-specific snapshot without Explorer coordinates
     peerFactory: (id) => new FakePeer(id),
     callbacks: { onSnapshot: (snapshot) => snapshots.push(snapshot) }
   });
+  assert.equal(host.assignEntity(entity.localPlayer.id), true);
 
   host.broadcastSnapshot({
     sequence: 2,
@@ -545,7 +776,7 @@ test("a dropped item at the van can be picked up again before van fallback messa
   assert.ok(method.includes("if (!item)"));
 });
 
-test("the menu registers online create/join actions and the lobby is a Phaser scene", async () => {
+test("the menu has one role-neutral Join Lobby action and the lobby is a Phaser scene", async () => {
   const [menu, main, lobby] = await Promise.all([
     readFile(new URL("../src/client/scenes/MenuScene.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/main.ts", import.meta.url), "utf8"),
@@ -553,23 +784,39 @@ test("the menu registers online create/join actions and the lobby is a Phaser sc
   ]);
 
   assert.ok(menu.includes('"CREATE ONLINE ROOM"'));
-  assert.ok(menu.includes('"JOIN AS EXPLORER"'));
-  assert.ok(menu.includes('"JOIN AS ENTITY"'));
+  assert.ok(menu.includes('"JOIN LOBBY"'));
+  assert.ok(!menu.includes('"JOIN AS EXPLORER"'));
+  assert.ok(!menu.includes('"JOIN AS ENTITY"'));
   assert.ok(menu.includes('this.startNetworkLobby("host")'));
   assert.ok(menu.includes('this.startNetworkLobby("join")'));
-  assert.ok(menu.includes('this.startNetworkLobby("join-entity")'));
+  assert.ok(!menu.includes('this.startNetworkLobby("join-entity")'));
   assert.ok(main.includes("import { NetworkLobbyScene }"));
   assert.ok(main.includes("import { EntityScene }"));
   assert.ok(main.includes("scene: [MenuScene, NetworkLobbyScene, ExploreScene, EntityScene]"));
   assert.ok(lobby.includes('super("NetworkLobbyScene")'));
   assert.ok(lobby.includes("PeerRoom.createHost"));
   assert.ok(lobby.includes("PeerRoom.join"));
+  assert.ok(lobby.includes("this.networkRoom.assignEntity(playerId)"));
+  assert.ok(lobby.includes("window.confirm"));
+  assert.ok(lobby.includes("this.networkRoom.startGame()"));
+  assert.ok(lobby.includes("this.networkRoom.sendReady(nextReady)"));
+  assert.ok(lobby.includes('onStart: () => this.startOnlineGame()'));
+  assert.ok(lobby.includes("Choose which connected player will control the Entity."));
+  assert.ok(!lobby.includes("this.pendingStart"));
+  assert.ok(lobby.includes("this.worldSeed = Math.floor(Math.random() * 0x1_0000_0000) >>> 0"));
+  assert.ok(lobby.includes("this.seedDigits = String(this.worldSeed)"));
+  assert.ok(lobby.includes("this.seedEditing = false"));
+  assert.ok(lobby.includes("this.worldSeed = parsed >>> 0"));
+  assert.ok(lobby.includes("worldSeed: this.worldSeed"));
+  assert.ok(lobby.includes("room.worldSeed = this.worldSeed"));
 });
 
 test("online Explorer movement sends inputs only and host publishes 15 Hz snapshots", async () => {
   const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
   assert.ok(source.includes("this.networkRoom!.sendInput({"));
-  assert.ok(source.includes("this.player.setVelocity(0, 0)"));
+  assert.ok(source.includes("this.player.setVelocity(direction.x * clientSpeed, direction.y * clientSpeed)"));
+  assert.ok(source.includes("this.syncHostNetworkPlayers();"));
+  assert.ok(source.includes('this.physics.add.sprite(x, y, "characters", 0)'));
   assert.ok(source.includes("private updateHostRemotePlayers(time: number, delta: number): void"));
   assert.ok(source.includes("private broadcastNetworkSnapshot(time: number): void"));
   assert.ok(source.includes("this.nextNetworkSnapshotAt = time + 1000 / 15"));
@@ -607,7 +854,7 @@ test("network action keys are transmitted and rising edges only trigger each act
   assert.deepEqual(first, {
     interact: true, drop: true, buy: false, entityPulse: false, summonWisp: false,
     hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
-    buyInfluenceFlow: false, buyDeeperReserves: false,
+    buyInfluenceFlow: false, buyDeeperReserves: false, barricade: false, rearrangeRooms: false,
     medkit: false, buyBandage: false, buyMedkit: false
   });
   const held = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {
@@ -616,7 +863,7 @@ test("network action keys are transmitted and rising edges only trigger each act
   assert.deepEqual(held, {
     interact: false, drop: false, buy: false, entityPulse: false, summonWisp: false,
     hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
-    buyInfluenceFlow: false, buyDeeperReserves: false,
+    buyInfluenceFlow: false, buyDeeperReserves: false, barricade: false, rearrangeRooms: false,
     medkit: false, buyBandage: false, buyMedkit: false
   });
 });
@@ -720,6 +967,9 @@ test("Explorer HUD stays screen-anchored and shows HP and stamina bars", async (
   const source = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
   assert.ok(source.includes("this.hudPanel = this.add.graphics().setScrollFactor(0)"));
   assert.ok(source.includes("this.hudBars = this.add.graphics().setScrollFactor(0)"));
+  assert.ok(source.includes("this.hudCamera = this.cameras.add(0, 0, this.scale.width, this.scale.height)"));
+  assert.ok(source.includes("this.hudCamera.setScroll(0, 0).setZoom(1)"));
+  assert.ok(source.includes("this.cameras.main.ignore(hudElements)"));
   assert.ok(source.includes("const healthLabel = this.lifeState === LIFE_STATES.ALIVE"));
   assert.ok(source.includes("this.hudStaminaText.setText("));
   assert.ok(source.includes("private layoutHud(width: number, height: number): void"));
@@ -785,7 +1035,7 @@ test("Entity snapshots contain noise, temporary marks and resources but no Explo
   }
 });
 
-test("Entity can be joined from the menu and routes into a separate overhead scene", async () => {
+test("the host can assign a joining player as Entity and route them to the overhead scene", async () => {
   const [menu, lobby, main, entity] = await Promise.all([
     readFile(new URL("../src/client/scenes/MenuScene.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/client/scenes/NetworkLobbyScene.ts", import.meta.url), "utf8"),
@@ -793,11 +1043,13 @@ test("Entity can be joined from the menu and routes into a separate overhead sce
     readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8")
   ]);
 
-  assert.ok(menu.includes('"JOIN AS ENTITY"'));
-  assert.ok(menu.includes('this.startNetworkLobby("join-entity")'));
-  assert.ok(lobby.includes('role: this.mode === "join-entity" ? "entity" : "explorer"'));
-  assert.ok(lobby.includes('player.role === "entity" ? "The Entity" : player.displayName'));
-  assert.ok(lobby.includes('this.mode === "join-entity" ? "EntityScene" : "ExploreScene"'));
+  assert.ok(menu.includes('"JOIN LOBBY"'));
+  assert.ok(!menu.includes('"JOIN AS ENTITY"'));
+  assert.ok(!menu.includes('"JOIN AS EXPLORER"'));
+  assert.ok(!menu.includes('this.startNetworkLobby("join-entity")'));
+  assert.ok(lobby.includes('displayName: "Guest Explorer"'));
+  assert.ok(lobby.includes("onRoleChanged: (role) =>"));
+  assert.ok(lobby.includes('this.networkRoom.localPlayer.role === "entity" ? "EntityScene" : "ExploreScene"'));
   assert.ok(main.includes("import { EntityScene }"));
   assert.ok(main.includes("ExploreScene, EntityScene"));
   assert.ok(entity.includes('super("EntityScene")'));
@@ -868,6 +1120,7 @@ test("a multiplayer room supports three Explorers and one separate Entity seat",
     displayName: "The Entity",
     peerFactory: (id) => new FakePeer(id)
   });
+  assert.equal(host.assignEntity(entity.localPlayer.id), true);
 
   assert.equal(host.getPlayers().length, 4);
   assert.equal(host.getPlayers().filter((player) => player.role === ROLES.EXPLORER).length, 3);
@@ -881,7 +1134,7 @@ test("a multiplayer room supports three Explorers and one separate Entity seat",
       displayName: "Explorer Four",
       peerFactory: (id) => new FakePeer(id)
     }),
-    /already has three Explorers/
+    /maximum number of players/
   );
 
   entity.close();
@@ -906,6 +1159,9 @@ test("Entity ability input reaches the host with Entity role and is not movement
     displayName: "The Entity",
     peerFactory: (id) => new FakePeer(id)
   });
+  assert.equal(host.assignEntity(entity.localPlayer.id), true);
+  assert.equal(entity.sendReady(true), true);
+  assert.equal(host.startGame(), true);
 
   entity.sendInput({ entityPulse: true, up: true, right: true });
   assert.equal(inputs.length, 1);
@@ -1238,7 +1494,9 @@ test("Explorer snapshots include temporary Wisp markers but Entity snapshots nev
     sequence: 2,
     serverTime: 500,
     remainingMs: 100_000,
-    rooms: [],
+    rooms: [{ id: "gallery", name: "Gallery", column: 3, row: 0, type: "locked" }],
+    doors: [{ id: "door-2-3", from: 2, to: 3, orientation: "vertical", open: false, locked: true, barricadedUntil: 0, x: 1260, y: 150, width: 80 }],
+    worldSeed: 4022026,
     noiseDots: [],
     visibleThreats: [{
       id: "wisp-1", kind: "wisp", x: 300, y: 240,
@@ -1621,7 +1879,9 @@ test("Entity role snapshots expose only its own Dread progression and purchased 
     sequence: 10,
     serverTime: 5000,
     remainingMs: 100_000,
-    rooms: [],
+    rooms: [{ id: "gallery", name: "Gallery", row: 0, column: 3, wing: "Sealed Wing", type: "locked", unfamiliar: true }],
+    doors: [{ id: "door-2-3", from: 2, to: 3, orientation: "vertical", open: false, locked: true, barricadedUntil: 0, x: 1260, y: 150, width: 80 }],
+    worldSeed: 4022026,
     noiseDots: [],
     entityResources: {
       influence: 72,
@@ -1634,7 +1894,9 @@ test("Entity role snapshots expose only its own Dread progression and purchased 
       influenceFlowLevel: 2,
       deeperReservesLevel: 1,
       wispCooldownMsRemaining: 0,
-      hauntedFurnitureCooldownMsRemaining: 5000
+      hauntedFurnitureCooldownMsRemaining: 5000,
+      barricadeCooldownMsRemaining: 12_000,
+      rearrangeRoomsCooldownMsRemaining: 43_000
     },
     players: [{ id: "explorer-secret", x: 123, y: 456, health: 1 }],
     gameEnded: false
@@ -1651,19 +1913,26 @@ test("Entity role snapshots expose only its own Dread progression and purchased 
     influenceFlowLevel: 2,
     deeperReservesLevel: 1,
     wispCooldownMsRemaining: 0,
-    hauntedFurnitureCooldownMsRemaining: 5000
+    hauntedFurnitureCooldownMsRemaining: 5000,
+    barricadeCooldownMsRemaining: 12_000,
+    rearrangeRoomsCooldownMsRemaining: 43_000
   });
+  assert.equal(entity.rooms[0].type, "locked");
+  assert.equal(entity.rooms[0].unfamiliar, true);
+  assert.equal(entity.doors[0].locked, true);
+  assert.equal(entity.worldSeed, 4022026);
   assert.equal("players" in entity, false);
   assert.equal("visibleThreats" in entity, false);
   assert.equal("loot" in entity, false);
 });
 
 test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate state from the client", async () => {
-  const [protocol, actions, scene, entityScene] = await Promise.all([
+  const [protocol, actions, scene, entityScene, gameData] = await Promise.all([
     readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8"),
     readFile(new URL("../src/game/networkActions.js", import.meta.url), "utf8"),
     readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8"),
-    readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8")
+    readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/data/gameData.ts", import.meta.url), "utf8")
   ]);
 
   const input = createInputMessage(60, {
@@ -1671,13 +1940,17 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
     buyWispHaste: false,
     buyHauntReach: true,
     buyInfluenceFlow: true,
-    buyDeeperReserves: false
+    buyDeeperReserves: false,
+    barricade: true,
+    rearrangeRooms: true
   });
   assert.equal(isValidInputMessage(input), true);
   assert.equal(input.keys.buyLingeringEcho, true);
   assert.equal(input.keys.buyHauntReach, true);
   assert.equal(input.keys.buyInfluenceFlow, true);
   assert.equal(input.keys.buyDeeperReserves, false);
+  assert.equal(input.keys.barricade, true);
+  assert.equal(input.keys.rearrangeRooms, true);
   assert.equal(isValidInputMessage({ ...input, keys: { ...input.keys, arbitrary: true } }), false);
 
   const pressed = getPressedNetworkActions(input.keys, {});
@@ -1687,6 +1960,14 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(actions.includes('"buyLingeringEcho"'));
   assert.ok(actions.includes('"buyInfluenceFlow"'));
   assert.ok(actions.includes('"buyDeeperReserves"'));
+  assert.ok(actions.includes('"barricade"'));
+  assert.ok(actions.includes('"rearrangeRooms"'));
+  assert.ok(protocol.includes('"rearrangeRooms"'));
+  assert.equal(getPressedNetworkActions({ barricade: true }, {}).barricade, true);
+  assert.equal(getPressedNetworkActions({ barricade: true }, { barricade: true }).barricade, false);
+  assert.equal(getPressedNetworkActions({ rearrangeRooms: true }, {}).rearrangeRooms, true);
+  assert.equal(getPressedNetworkActions({ rearrangeRooms: true }, { rearrangeRooms: true }).rearrangeRooms, false);
+  assert.ok(protocol.includes('"barricade"'));
   assert.ok(protocol.includes('"buyLingeringEcho"'));
   assert.ok(protocol.includes('"buyInfluenceFlow"'));
   assert.ok(protocol.includes('"buyDeeperReserves"'));
@@ -1701,9 +1982,31 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(scene.includes('deeperReservesLevel: this.entityProgression.passives.deeperReserves'));
   assert.ok(scene.includes("purchaseEntityUpgradeState(this.entityProgression, key, costs[key])"));
   assert.ok(entityScene.includes("U  ·  ENTITY UPGRADES"));
+  assert.ok(entityScene.includes("private requestBarricade(): void"));
+  assert.ok(entityScene.includes("private requestRearrangeRooms(): void"));
+  assert.ok(entityScene.includes("R  ·  REARRANGE ROOMS"));
+  assert.ok(entityScene.includes("rearrangeRooms: Phaser.Input.Keyboard.KeyCodes.R"));
+  assert.ok(entityScene.includes("barricade: Phaser.Input.Keyboard.KeyCodes.B"));
+  assert.ok(scene.includes("private activateEntityBarricade(): void"));
+  assert.ok(scene.includes("private activateEntityRoomRearrange(): void"));
+  assert.ok(scene.includes("findFarthestUnoccupiedRoomPair(occupied)"));
+  assert.ok(scene.includes("this.worldLayout.rooms[source]?.exitCount !== this.worldLayout.rooms[target]?.exitCount"));
+  assert.ok(scene.includes("this.exploredRooms.delete(firstIndex)"));
+  assert.ok(scene.includes("?? -1"));
+  assert.ok(scene.includes("private updateDoorBarricades(time: number): void"));
+  assert.ok(scene.includes("BALANCE.entity.barricadeDurationMs"));
+  assert.ok(gameData.includes("barricadeUnlockDread: 60"));
+  assert.ok(gameData.includes("barricadeInfluenceCost: 20"));
+  assert.ok(gameData.includes("barricadeCooldownMs: 25_000"));
+  assert.ok(gameData.includes("rearrangeRoomsUnlockDread: 200"));
+  assert.ok(gameData.includes("rearrangeRoomsInfluenceCost: 60"));
+  assert.ok(gameData.includes("rearrangeRoomsCooldownMs: 90_000"));
+  assert.ok(scene.includes("if (pressed.barricade) this.activateEntityBarricade()"));
   assert.ok(entityScene.includes("upgradeLingeringEcho: Phaser.Input.Keyboard.KeyCodes.ONE"));
   assert.ok(entityScene.includes("upgradeInfluenceFlow: Phaser.Input.Keyboard.KeyCodes.FOUR"));
   assert.ok(entityScene.includes("upgradeDeeperReserves: Phaser.Input.Keyboard.KeyCodes.FIVE"));
+  assert.ok(entityScene.includes("B  ·  BARRICADE"));
+  assert.ok(entityScene.includes("barricadeCooldownMsRemaining"));
   assert.ok(entityScene.includes('key: "influenceFlow", label: "4  STRONGER INFLUENCE FLOW'));
   assert.ok(entityScene.includes('key: "deeperReserves", label: "5  DEEPER RESERVES'));
   assert.ok(entityScene.includes("private requestEntityUpgrade(key: EntityUpgradeKey): void"));

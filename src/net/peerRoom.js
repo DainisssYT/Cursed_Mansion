@@ -3,6 +3,12 @@ import {
   assignAvailableRole,
   createInputMessage,
   createJoinMessage,
+  createReadyMessage,
+  createStartMessage,
+  createRoleAssignmentMessage,
+  isValidRoleAssignmentMessage,
+  isValidReadyMessage,
+  isValidStartMessage,
   createRoleFilteredSnapshot,
   generateRoomCode,
   isValidInputMessage,
@@ -90,11 +96,13 @@ export class PeerRoom {
   constructor(peer, options) {
     this.peer = peer;
     this.roomCode = options.roomCode;
+    this.worldSeed = Number.isSafeInteger(options.worldSeed) ? options.worldSeed >>> 0 : 0;
     this.isHost = options.isHost;
     this.localPlayer = options.localPlayer;
     this.callbacks = options.callbacks ?? {};
     this.peerConnections = new Map();
     this.players = new Map([[this.localPlayer.id, this.localPlayer]]);
+    this.started = false;
     this.connection = options.connection ?? null;
     this.inputSequence = 0;
     this.closed = false;
@@ -106,10 +114,11 @@ export class PeerRoom {
     peerFactory = defaultPeerFactory,
     codeFactory = generateRoomCode,
     attempts = DEFAULT_ROOM_ATTEMPTS,
-    callbacks = {}
+    callbacks = {},
+    worldSeed = Math.floor(Math.random() * 0xffffffff)
   }) {
-    if (role !== "explorer" && role !== "entity") {
-      throw new Error("Choose either the Explorer or Entity role.");
+    if (role !== "explorer") {
+      throw new Error("The host must be an Explorer in the current host-authoritative architecture.");
     }
 
     let lastError = null;
@@ -125,7 +134,13 @@ export class PeerRoom {
           role,
           displayName: String(displayName || "Host").trim().slice(0, 20) || "Host"
         };
-        const room = new PeerRoom(peer, { roomCode, isHost: true, localPlayer, callbacks });
+        const room = new PeerRoom(peer, {
+          roomCode,
+          worldSeed: Number.isSafeInteger(worldSeed) ? worldSeed >>> 0 : 0,
+          isHost: true,
+          localPlayer,
+          callbacks
+        });
         peer.on("connection", (connection) => room.acceptConnection(connection));
         peer.on("error", (error) => callbacks.onError?.(error));
         peer.on("disconnected", () => callbacks.onStatus?.("disconnected"));
@@ -153,10 +168,8 @@ export class PeerRoom {
   }) {
     const code = normalizeRoomCode(roomCode);
     if (!code) throw new Error("Enter a valid four-letter room code.");
-    if (role !== "explorer" && role !== "entity") {
-      throw new Error("Choose either the Explorer or Entity role.");
-    }
-
+    // The requested role is intentionally ignored. The host owns role
+    // selection and initially places every joining client in a pending seat.
     const peer = await peerFactory();
     let connection = null;
     try {
@@ -164,7 +177,7 @@ export class PeerRoom {
       connection = peer.connect(roomPeerId(code), { reliable: true });
       await waitForOpen(connection);
       const handshakePromise = waitForHandshakeMessage(connection);
-      connection.send(createJoinMessage(role, displayName));
+      connection.send(createJoinMessage(displayName));
 
       const handshake = await handshakePromise;
       if (handshake.type === "reject") {
@@ -173,7 +186,7 @@ export class PeerRoom {
       if (
         handshake.version !== NETWORK_PROTOCOL_VERSION ||
         typeof handshake.playerId !== "string" ||
-        (handshake.role !== "explorer" && handshake.role !== "entity")
+        (handshake.role !== "pending" && handshake.role !== "explorer" && handshake.role !== "entity")
       ) {
         throw new Error("The host sent an invalid welcome message.");
       }
@@ -185,6 +198,7 @@ export class PeerRoom {
       };
       const room = new PeerRoom(peer, {
         roomCode: code,
+        worldSeed: Number.isSafeInteger(handshake.worldSeed) ? handshake.worldSeed >>> 0 : 0,
         isHost: false,
         localPlayer,
         connection,
@@ -232,23 +246,30 @@ export class PeerRoom {
           return;
         }
 
-        const role = assignAvailableRole(this.getPlayers(), message.role);
+        const role = assignAvailableRole(this.getPlayers(), "pending");
         if (!role) {
           connection.send({
             version: NETWORK_PROTOCOL_VERSION,
             type: "reject",
-            reason: message.role === "entity"
-              ? "This room already has an Entity."
-              : "This room already has three Explorers."
+            reason: "This room already has the maximum number of players."
           });
           connection.close();
           return;
         }
 
+        if (this.started) {
+          connection.send({ version: NETWORK_PROTOCOL_VERSION, type: "reject", reason: "This expedition has already started." });
+          connection.close();
+          return;
+        }
+        const roleAfterHostSelection = [...this.players.values()].some((player) => player.role === "entity")
+          ? "explorer"
+          : role;
         acceptedPlayer = {
           id: connection.peer,
-          role,
-          displayName: message.displayName
+          role: roleAfterHostSelection,
+          displayName: message.displayName,
+          ready: false
         };
         this.players.set(acceptedPlayer.id, acceptedPlayer);
         this.peerConnections.set(acceptedPlayer.id, connection);
@@ -258,13 +279,20 @@ export class PeerRoom {
           playerId: acceptedPlayer.id,
           role: acceptedPlayer.role,
           displayName: acceptedPlayer.displayName,
-          roomCode: this.roomCode
+          roomCode: this.roomCode,
+          worldSeed: this.worldSeed
         });
         this.callbacks.onPlayerJoined?.({ ...acceptedPlayer });
         this.callbacks.onPlayersChanged?.(this.getPlayers());
         return;
       }
 
+      if (isValidReadyMessage(message)) {
+        acceptedPlayer.ready = message.ready;
+        this.callbacks.onPlayerReady?.({ ...acceptedPlayer });
+        this.callbacks.onPlayersChanged?.(this.getPlayers());
+        return;
+      }
       if (!isValidInputMessage(message) || message.sequence <= lastInputSequence) return;
       lastInputSequence = message.sequence;
       this.callbacks.onInput?.({
@@ -287,6 +315,18 @@ export class PeerRoom {
 
   listenForHostMessages(connection) {
     connection.on("data", (message) => {
+      if (isValidRoleAssignmentMessage(message)) {
+        this.localPlayer.role = message.role;
+        this.callbacks.onRoleChanged?.(message.role);
+        this.callbacks.onPlayersChanged?.(this.getPlayers());
+        return;
+      }
+      if (isValidStartMessage(message)) {
+        if (this.started) return;
+        this.started = true;
+        this.callbacks.onStart?.();
+        return;
+      }
       if (
         message &&
         typeof message === "object" &&
@@ -296,6 +336,47 @@ export class PeerRoom {
         this.callbacks.onSnapshot?.(message);
       }
     });
+  }
+
+  sendReady(ready = true) {
+    if (this.isHost || this.closed || !this.connection?.open) return false;
+    this.localPlayer.ready = ready === true;
+    this.connection.send(createReadyMessage(ready));
+    this.callbacks.onReadyChanged?.(this.localPlayer.ready);
+    return true;
+  }
+
+  assignEntity(playerId) {
+    if (!this.isHost || this.closed || this.started || typeof playerId !== "string") return false;
+    const selected = this.players.get(playerId);
+    if (!selected || playerId === this.localPlayer.id) return false;
+
+    for (const [id, player] of this.players) {
+      if (id === this.localPlayer.id) continue;
+      player.role = id === playerId ? "entity" : "explorer";
+      const connection = this.peerConnections.get(id);
+      const message = createRoleAssignmentMessage(player.role);
+      if (connection?.open && message) connection.send(message);
+    }
+    this.callbacks.onPlayersChanged?.(this.getPlayers());
+    return true;
+  }
+
+  startGame() {
+    if (!this.isHost || this.closed || this.started) return false;
+    const players = [...this.players.values()];
+    const guests = players.filter((player) => player.id !== this.localPlayer.id);
+    const entityCount = players.filter((player) => player.role === "entity").length;
+    const explorerCount = players.filter((player) => player.role === "explorer").length;
+    if (guests.length === 0 || entityCount !== 1 || explorerCount > 3 ||
+        guests.some((player) => player.role === "pending" || player.ready !== true)) return false;
+
+    this.started = true;
+    const message = createStartMessage();
+    for (const connection of this.peerConnections.values()) {
+      if (connection.open) connection.send(message);
+    }
+    return true;
   }
 
   sendInput(keys) {
