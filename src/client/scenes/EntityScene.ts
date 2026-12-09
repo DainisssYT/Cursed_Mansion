@@ -42,12 +42,27 @@ interface EntityMapDoor {
   width: number;
 }
 
+interface EntityOwnedThreat {
+  id: string;
+  kind: "wisp" | "haunted-furniture";
+  x: number;
+  y: number;
+  dx?: number;
+  dy?: number;
+  length?: number;
+  width?: number;
+  state?: "active" | "warning" | "charging";
+  warningEndsAt?: number;
+  expiresAt: number;
+}
+
 export class EntityScene extends Phaser.Scene {
   private networkRoom: PeerRoom | null = null;
   private roomCode = "";
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private mapPanel!: Phaser.GameObjects.Graphics;
   private signalGraphic!: Phaser.GameObjects.Graphics;
+  private furnitureGraphic!: Phaser.GameObjects.Graphics;
   private resourcePanel!: Phaser.GameObjects.Graphics;
   private influenceBar!: Phaser.GameObjects.Graphics;
   private titleText!: Phaser.GameObjects.Text;
@@ -74,6 +89,7 @@ export class EntityScene extends Phaser.Scene {
   private layoutSignature = "";
   private noiseDots: EntitySignal[] = [];
   private temporarySpots: EntitySignal[] = [];
+  private ownedThreats: EntityOwnedThreat[] = [];
   private influence: number = BALANCE.entity.startingInfluence;
   private influenceCap: number = BALANCE.entity.influenceCap;
   private dread = 0;
@@ -149,6 +165,7 @@ export class EntityScene extends Phaser.Scene {
     this.rearrangeRoomsCooldownMsRemaining = 0;
     this.noiseDots = [];
     this.temporarySpots = [];
+    this.ownedThreats = [];
     this.remainingMs = BALANCE.round.durationSeconds * 1000;
     this.expeditionEnded = false;
     this.upgradePanelOpen = false;
@@ -158,6 +175,7 @@ export class EntityScene extends Phaser.Scene {
 
     this.mapPanel = this.add.graphics().setScrollFactor(0).setDepth(10);
     this.signalGraphic = this.add.graphics().setScrollFactor(0).setDepth(20);
+    this.furnitureGraphic = this.add.graphics().setScrollFactor(0).setDepth(15);
     this.resourcePanel = this.add.graphics().setScrollFactor(0).setDepth(30);
     this.influenceBar = this.add.graphics().setScrollFactor(0).setDepth(32);
     this.upgradePanel = this.add.graphics().setScrollFactor(0).setDepth(34);
@@ -433,6 +451,33 @@ export class EntityScene extends Phaser.Scene {
 
     this.noiseDots = convertSignals(snapshot.noiseDots);
     this.temporarySpots = convertSignals(snapshot.temporarySpots);
+    this.ownedThreats = Array.isArray(snapshot.entityThreats)
+      ? snapshot.entityThreats.flatMap((record) => {
+        if (!record || typeof record !== "object") return [];
+        const threat = record as Record<string, unknown>;
+        if (typeof threat.id !== "string" ||
+          (threat.kind !== "wisp" && threat.kind !== "haunted-furniture") ||
+          !Number.isFinite(threat.x) || !Number.isFinite(threat.y) ||
+          !Number.isFinite(threat.expiresAt)) return [];
+        const remaining = Number(threat.expiresAt) - serverTime;
+        if (remaining <= 0) return [];
+        return [{
+          id: threat.id,
+          kind: threat.kind,
+          x: Number(threat.x),
+          y: Number(threat.y),
+          dx: Number.isFinite(threat.dx) ? Number(threat.dx) : undefined,
+          dy: Number.isFinite(threat.dy) ? Number(threat.dy) : undefined,
+          length: Number.isFinite(threat.length) ? Number(threat.length) : undefined,
+          width: Number.isFinite(threat.width) ? Number(threat.width) : undefined,
+          state: threat.state === "warning" || threat.state === "charging" ? threat.state : "active",
+          warningEndsAt: Number.isFinite(threat.warningEndsAt)
+            ? this.time.now + Math.max(0, Number(threat.warningEndsAt) - serverTime)
+            : undefined,
+          expiresAt: this.time.now + remaining
+        }];
+      })
+      : [];
 
     if (snapshot.entityResources && typeof snapshot.entityResources === "object") {
       const resources = snapshot.entityResources as Record<string, unknown>;
@@ -521,6 +566,8 @@ export class EntityScene extends Phaser.Scene {
       this.mapPanel.strokeRect(x + 4, y + 4, roomWidth - 8, roomHeight - 8);
     }
 
+    this.drawRoomFurniture();
+
     for (const door of this.worldDoors) {
       const x = this.mapX + door.x * this.scaleX;
       const y = this.mapY + door.y * this.scaleY;
@@ -589,6 +636,46 @@ export class EntityScene extends Phaser.Scene {
     );
   }
 
+  private drawRoomFurniture(): void {
+    if (!this.furnitureGraphic) return;
+    this.furnitureGraphic.clear();
+    const spots = [
+      [76, 80], [330, 84], [88, 232], [334, 230],
+      [160, 62], [264, 242]
+    ];
+    const roomWidth = BALANCE.world.roomWidth;
+    const roomHeight = BALANCE.world.roomHeight;
+
+    for (const room of this.worldRooms) {
+      const roomX = room.column * roomWidth;
+      const roomY = room.row * roomHeight;
+      this.furnitureGraphic.fillStyle(0x887258, 0.88);
+      for (const [spotX, spotY] of spots) {
+        const x = this.mapX + (roomX + spotX) * this.scaleX;
+        const y = this.mapY + (roomY + spotY) * this.scaleY;
+        const width = Math.max(2.4, 7 * this.scaleX);
+        const height = Math.max(2.4, 7 * this.scaleY);
+        this.furnitureGraphic.fillRoundedRect(x - width / 2, y - height / 2, width, height, 1);
+      }
+
+      // Each room's centre table is the anchor used by Haunted Furniture.
+      const tableX = this.mapX + (roomX + roomWidth / 2) * this.scaleX;
+      const tableY = this.mapY + (roomY + roomHeight / 2) * this.scaleY;
+      const tableWidth = Math.max(8, 70 * this.scaleX);
+      const tableHeight = Math.max(5, 38 * this.scaleY);
+      this.furnitureGraphic.fillStyle(0x654b36, 1);
+      this.furnitureGraphic.fillRoundedRect(
+        tableX - tableWidth / 2, tableY - tableHeight / 2,
+        tableWidth, tableHeight, 2
+      );
+      this.furnitureGraphic.lineStyle(1, 0xc19a68, 0.95);
+      this.furnitureGraphic.strokeRoundedRect(
+        tableX - tableWidth / 2, tableY - tableHeight / 2,
+        tableWidth, tableHeight, 2
+      );
+    }
+  }
+
   private drawSignals(time: number): void {
     if (!this.signalGraphic) return;
     this.signalGraphic.clear();
@@ -617,6 +704,37 @@ export class EntityScene extends Phaser.Scene {
       this.signalGraphic.fillStyle(0xe7bd7c, 0.9);
       this.signalGraphic.fillCircle(x, y, 3);
     }
+
+    for (const threat of this.ownedThreats) {
+      if (threat.expiresAt <= time) continue;
+      const x = this.mapX + threat.x * this.scaleX;
+      const y = this.mapY + threat.y * this.scaleY;
+      if (threat.kind === "wisp") {
+        const pulse = 0.78 + Math.sin(time / 95) * 0.18;
+        this.signalGraphic.fillStyle(0x9b7de4, 0.18 * pulse);
+        this.signalGraphic.fillCircle(x, y, 15);
+        this.signalGraphic.fillStyle(0xb9a1f2, 0.98);
+        this.signalGraphic.fillCircle(x, y, 4.5);
+        this.signalGraphic.lineStyle(1.5, 0xe4d8ff, 0.9 * pulse);
+        this.signalGraphic.strokeCircle(x, y, 8 + Math.sin(time / 120) * 1.2);
+      } else {
+        const dx = (threat.dx ?? 0) * (threat.length ?? 0) * this.scaleX;
+        const dy = (threat.dy ?? 0) * (threat.length ?? 0) * this.scaleY;
+        const warning = threat.state === "warning";
+        const color = warning ? 0xf0c66f : 0xe17a56;
+        this.signalGraphic.lineStyle(
+          Math.max(2, (threat.width ?? 48) * Math.min(this.scaleX, this.scaleY) * 0.5),
+          color,
+          0.62
+        );
+        this.signalGraphic.lineBetween(x, y, x + dx, y + dy);
+        this.signalGraphic.lineStyle(2, 0xffe0ad, 0.95);
+        this.signalGraphic.strokeCircle(x, y, 6);
+        this.signalGraphic.fillStyle(color, 1);
+        this.signalGraphic.fillCircle(x, y, 3);
+      }
+    }
+
   }
 
   private updateResourcesUi(): void {
