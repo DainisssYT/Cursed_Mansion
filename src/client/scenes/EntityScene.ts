@@ -717,7 +717,7 @@ export class EntityScene extends Phaser.Scene {
         this.signalGraphic.fillCircle(x, y, 4.5);
         this.signalGraphic.lineStyle(1.5, 0xe4d8ff, 0.9 * pulse);
         this.signalGraphic.strokeCircle(x, y, 8 + Math.sin(time / 120) * 1.2);
-      } else {
+      } else if (threat.kind === "haunted-furniture") {
         const dx = (threat.dx ?? 0) * (threat.length ?? 0) * this.scaleX;
         const dy = (threat.dy ?? 0) * (threat.length ?? 0) * this.scaleY;
         const warning = threat.state === "warning";
