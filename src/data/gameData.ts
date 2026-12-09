@@ -80,7 +80,7 @@ export const BALANCE = {
     hauntedFurnitureLaneWidth: 48,
     hauntedFurnitureDamage: 30,
     hauntedFurnitureKnockback: 56,
-    barricadeUnlockDread: 0,
+    barricadeUnlockDread: 60,
     barricadeInfluenceCost: 20,
     barricadeCooldownMs: 25_000,
     barricadeDurationMs: 12_000,
