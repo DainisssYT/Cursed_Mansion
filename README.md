@@ -31,7 +31,8 @@ Online Explorer interactions are host-authoritative: press E to pick up or depos
 
 - WASD / arrow keys: move.
 - Shift: sneak.
-- C: sprint (hold).
+- C: sprint (hold). Sprinting leaves short dust puffs and uses a punchier, varied footstep.
+- V: toggle the quiet mansion ambience.
 - Mouse: aim flashlight.
 - F: flashlight on/off (Explorer).
 - E: pick up an item or return it to the van.
@@ -53,7 +54,7 @@ Online Explorer interactions are host-authoritative: press E to pick up or depos
 
 ## Assets
 
-The included Kenney Roguelike Indoors, Roguelike Characters, RPG Audio, Particle Pack, and Generic Items assets are CC0. Asset sources and licence notes are kept beside the assets in public/assets/kenney. See [the CC0 asset shortlist and polish gap audit](./docs/ASSET_RESEARCH.md) for additional relic, aura, sprint VFX and horror audio recommendations.
+The included Kenney Roguelike Indoors, Roguelike Characters, RPG Audio, Particle Pack, and Generic Items assets are CC0. Asset sources and licence notes are kept beside the assets in public/assets/kenney. Original relic icons, ground auras and sprint dust are in [public/assets/effects](./public/assets/effects); small synthesized audio cues and a quiet ambient drone are generated in [src/client/audio/gameAudio.ts](./src/client/audio/gameAudio.ts). See [the CC0 asset shortlist and polish gap audit](./docs/ASSET_RESEARCH.md) for optional third-party CC0 packs.
 
 ## Deployment
 

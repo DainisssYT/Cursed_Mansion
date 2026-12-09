@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { playGameCue, startAmbientDrone } from "../audio/gameAudio.js";
 import { BALANCE, LOOT, ROOMS, type LootDefinition } from "../../data/gameData";
 import {
   generateWorldLayout,
@@ -63,7 +64,9 @@ interface LootObject extends LootDefinition {
   state: "world" | "carried" | "secured";
   carrierId?: string;
   sprite: Phaser.GameObjects.Image;
+  aura: Phaser.GameObjects.Image | null;
   lightRevealed: boolean;
+  discoveryCuePlayed: boolean;
 }
 
 interface NoiseEvent {
@@ -126,6 +129,7 @@ interface NetworkRemotePlayer {
   targetX: number;
   targetY: number;
   nextNoiseAt: number;
+  nextDustAt?: number;
   carriedItemId?: string;
 }
 
@@ -159,6 +163,8 @@ export class ExploreScene extends Phaser.Scene {
   private hudPanel!: Phaser.GameObjects.Graphics;
   private hudBars!: Phaser.GameObjects.Graphics;
   private hudCamera!: Phaser.Cameras.Scene2D.Camera;
+  private hudHealthOffset = 96;
+  private hudStaminaOffset = 135;
   private health: number = BALANCE.explorer.maxHealth;
   private lifeState: "alive" | "downed" | "respawning" = LIFE_STATES.ALIVE;
   private downedMsRemaining = 0;
@@ -192,7 +198,11 @@ export class ExploreScene extends Phaser.Scene {
   private noiseEvents: NoiseEvent[] = [];
   private remainingMs = BALANCE.round.durationSeconds * 1000;
   private nextFootstepAt = 0;
+  private nextSprintDustAt = 0;
   private nextNoiseAt = 0;
+  private ambientEnabled = true;
+  private ambientStopper: (() => void) | null = null;
+  private wispCuePlayedForId = "";
   private messageUntil = 0;
   private ended = false;
   private won = false;
@@ -269,6 +279,11 @@ export class ExploreScene extends Phaser.Scene {
     this.load.audio("doorOpen", base + "assets/kenney/demo-extras/audio/doorOpen_1.ogg");
     this.load.audio("doorClose", base + "assets/kenney/demo-extras/audio/doorClose_1.ogg");
     this.load.audio("coins", base + "assets/kenney/demo-extras/audio/handleCoins.ogg");
+    this.load.image("sprintDust", base + "assets/effects/sprint-dust.svg");
+    this.load.image("relicAuraMirror", base + "assets/effects/relic-aura-violet.svg");
+    this.load.image("relicAuraChapel", base + "assets/effects/relic-aura-gold.svg");
+    this.load.image("relicMirror", base + "assets/effects/cursed-mirror.svg");
+    this.load.image("relicReliquary", base + "assets/effects/chapel-reliquary.svg");
   }
 
   private resetRunState(): void {
@@ -304,7 +319,12 @@ export class ExploreScene extends Phaser.Scene {
     this.noiseEvents = [];
     this.remainingMs = BALANCE.round.durationSeconds * 1000;
     this.nextFootstepAt = 0;
+    this.nextSprintDustAt = 0;
     this.nextNoiseAt = 0;
+    this.ambientStopper?.();
+    this.ambientStopper = null;
+    this.ambientEnabled = true;
+    this.wispCuePlayedForId = "";
     this.messageUntil = 0;
     this.ended = false;
     this.won = false;
@@ -381,6 +401,7 @@ export class ExploreScene extends Phaser.Scene {
       drop: Phaser.Input.Keyboard.KeyCodes.G,
       flashlight: Phaser.Input.Keyboard.KeyCodes.F,
       map: Phaser.Input.Keyboard.KeyCodes.M,
+      ambientToggle: Phaser.Input.Keyboard.KeyCodes.V,
       buy: Phaser.Input.Keyboard.KeyCodes.B,
       revive: Phaser.Input.Keyboard.KeyCodes.R,
       bandage: Phaser.Input.Keyboard.KeyCodes.H,
@@ -460,17 +481,18 @@ export class ExploreScene extends Phaser.Scene {
     }).setScrollFactor(0).setDepth(506);
     this.refreshMap();
     this.layoutMapLabel(this.scale.width, this.scale.height);
+    this.layoutExplorerOverlays(this.scale.width, this.scale.height);
 
     this.scale.on("resize", (size: Phaser.Structs.Size) => {
       this.hudCamera?.setViewport(0, 0, size.width, size.height).setScroll(0, 0).setZoom(1);
       this.layoutHud(size.width, size.height);
-      this.prompt.setPosition(size.width / 2, size.height - 36);
-      this.message.setPosition(size.width / 2, size.height * 0.23);
+      this.layoutExplorerOverlays(size.width, size.height);
       this.layoutMapLabel(size.width, size.height);
     });
 
     this.setupHudCamera();
     this.setupNetworkRoom();
+    this.ambientStopper = startAmbientDrone(this);
     this.revealCurrentRoom();
     this.showMessage(
       this.networkRoom
@@ -507,6 +529,7 @@ export class ExploreScene extends Phaser.Scene {
     this.updateHauntedFurnitureGraphic(time);
     this.redrawFog(time);
     this.updateLootVisibility();
+    this.updateRelicAuraVisuals(time);
     this.revealCurrentRoom();
     this.updateInteractionPrompt();
     this.updateHud();
@@ -973,12 +996,15 @@ export class ExploreScene extends Phaser.Scene {
 
   private createLoot(): void {
     this.loot = LOOT.map((definition) => {
-      const sprite = this.add.image(definition.x, definition.y, "items", definition.icon)
-        .setScale(definition.kind === "relic" ? 0.42 : 0.34)
-        .setDepth(25)
-        .setAlpha(0.95)
-        .setVisible(false);
-      return { ...definition, state: "world" as const, sprite, lightRevealed: false };
+      const isRelic = definition.kind === "relic";
+      const texture = definition.id === "mirror" ? "relicMirror" : definition.id === "chapel-relic" ? "relicReliquary" : "";
+      const sprite = isRelic ? this.add.image(definition.x, definition.y, texture).setScale(0.92) :
+        this.add.image(definition.x, definition.y, "items", definition.icon).setScale(0.34);
+      const auraTexture = definition.id === "mirror" ? "relicAuraMirror" : definition.id === "chapel-relic" ? "relicAuraChapel" : "";
+      const aura = isRelic ? this.add.image(definition.x, definition.y + 4, auraTexture)
+        .setScale(0.78).setDepth(24).setAlpha(0.36).setVisible(false) : null;
+      sprite.setDepth(25).setAlpha(0.96).setVisible(false);
+      return { ...definition, state: "world" as const, sprite, aura, lightRevealed: false, discoveryCuePlayed: false };
     });
   }
 
@@ -1280,8 +1306,20 @@ export class ExploreScene extends Phaser.Scene {
         this.nextFootstepAt = time + interval;
         if (!sneaking) {
           const key = Math.random() > 0.5 ? "stepA" : "stepB";
-          this.sound.play(key, { volume: BALANCE.audio.footstepVolume * (sprinting ? 1.5 : 1) });
+          this.sound.play(key, {
+            volume: BALANCE.audio.footstepVolume * (sprinting ? 1.25 : 0.82),
+            rate: sprinting ? Phaser.Math.FloatBetween(1.02, 1.12) : Phaser.Math.FloatBetween(0.94, 1.04)
+          });
+          if (sprinting) playGameCue(this, "sprint-step");
         }
+      }
+
+      if (sprinting && this.lifeState === LIFE_STATES.ALIVE && !stunned && time >= this.nextSprintDustAt) {
+        const body = this.player.body as Phaser.Physics.Arcade.Body | undefined;
+        if (body && body.velocity.length() > 40) this.emitSprintDust(this.player.x, this.player.y, this.player.depth, dx, dy);
+        this.nextSprintDustAt = time + BALANCE.audio.sprintStepMs * Phaser.Math.FloatBetween(0.88, 1.12);
+      } else if (!sprinting) {
+        this.nextSprintDustAt = time;
       }
 
       if (!sneaking && time >= this.nextNoiseAt) {
@@ -1296,6 +1334,8 @@ export class ExploreScene extends Phaser.Scene {
       }
     }
 
+    if (Phaser.Input.Keyboard.JustDown(this.keys.ambientToggle)) this.toggleAmbient();
+
     if (Phaser.Input.Keyboard.JustDown(this.keys.flashlight)) {
       this.flashlightOn = !this.flashlightOn;
       this.showMessage(this.flashlightOn ? "Flashlight on." : "Flashlight off.", 1000);
@@ -1303,6 +1343,9 @@ export class ExploreScene extends Phaser.Scene {
     if (Phaser.Input.Keyboard.JustDown(this.keys.map)) {
       this.mapOpen = !this.mapOpen;
       this.refreshMap();
+      this.layoutHud(this.scale.width, this.scale.height);
+      this.layoutExplorerOverlays(this.scale.width, this.scale.height);
+      this.updateHud();
     }
     if (!networkClient && this.lifeState === LIFE_STATES.ALIVE) {
       if (Phaser.Input.Keyboard.JustDown(this.keys.interact)) this.interact();
@@ -1474,6 +1517,14 @@ export class ExploreScene extends Phaser.Scene {
 
       if (!respawning) this.discoverRoomAtPosition(sprite.x, sprite.y);
 
+      if (sprinting && moving && remote.lifeState === LIFE_STATES.ALIVE && time >= (remote.nextDustAt ?? 0)) {
+        const body = sprite.body as Phaser.Physics.Arcade.Body | undefined;
+        if (body && body.velocity.length() > 40) this.emitSprintDust(sprite.x, sprite.y, sprite.depth, dx, dy);
+        remote.nextDustAt = time + BALANCE.audio.sprintStepMs * Phaser.Math.FloatBetween(0.88, 1.12);
+      } else if (!sprinting) {
+        remote.nextDustAt = time;
+      }
+
       if (!downed && !respawning) {
         const staminaState = updateStamina(
           remote.stamina,
@@ -1538,7 +1589,7 @@ export class ExploreScene extends Phaser.Scene {
     item.y = remote.sprite.y;
     item.sprite
       .setPosition(remote.sprite.x + 2, remote.sprite.y - 10)
-      .setScale(item.kind === "relic" ? 0.56 : 0.5)
+      .setScale(item.kind === "relic" ? 0.92 : 0.5)
       .setDepth(62)
       .setAlpha(1)
       .setVisible(remote.sprite.visible);
@@ -1812,7 +1863,7 @@ export class ExploreScene extends Phaser.Scene {
     item.lightRevealed = true;
     item.sprite
       .setPosition(dropPoint.x, dropPoint.y + 22)
-      .setScale(item.kind === "relic" ? 0.42 : 0.34)
+      .setScale(item.kind === "relic" ? 0.92 : 0.34)
       .setDepth(59)
       .setAlpha(0.95)
       .setVisible(true);
@@ -1835,7 +1886,7 @@ export class ExploreScene extends Phaser.Scene {
       this.sound.play("coins", { volume: 0.35 });
       this.showMessage(remote.displayName + " sold " + item.name + " for $" + item.value + ".", 1800);
     } else {
-      this.sound.play("doorOpen", { volume: 0.25 });
+      playGameCue(this, "relic-secured");
       this.showMessage(remote.displayName + " secured " + item.name + ".", 1800);
       const secured = this.loot.filter((loot) => loot.kind === "relic" && loot.state === "secured").length;
       if (secured >= BALANCE.round.relicsToSecure) this.finishRun(true);
@@ -2522,6 +2573,10 @@ export class ExploreScene extends Phaser.Scene {
       (distance <= BALANCE.vision.explorer.ambientRadius || this.isInsideFlashlight(wisp.x, wisp.y));
     if (!visible) return;
 
+    if (this.wispCuePlayedForId !== wisp.id) {
+      this.wispCuePlayedForId = wisp.id;
+      playGameCue(this, "wisp-warning");
+    }
     const pulse = 0.76 + Math.sin(time / 95) * 0.18;
     this.wispGraphic.fillStyle(0x9b7de4, 0.2 * pulse);
     this.wispGraphic.fillCircle(wisp.x, wisp.y, 22);
@@ -2876,7 +2931,7 @@ export class ExploreScene extends Phaser.Scene {
         this.player.x + Math.cos(this.flashlightAngle) * carryOffset + 2,
         this.player.y + Math.sin(this.flashlightAngle) * carryOffset - 10
       )
-      .setScale(item.kind === "relic" ? 0.56 : 0.5)
+      .setScale(item.kind === "relic" ? 0.92 : 0.5)
       .setDepth(62)
       .setAlpha(1)
       .setVisible(true);
@@ -2904,10 +2959,29 @@ export class ExploreScene extends Phaser.Scene {
     item.y = carrier.y;
     item.sprite
       .setPosition(carrier.x + 2, carrier.y - 10)
-      .setScale(item.kind === "relic" ? 0.56 : 0.5)
+      .setScale(item.kind === "relic" ? 0.92 : 0.5)
       .setDepth(62)
       .setAlpha(1)
       .setVisible(carrier.visible);
+  }
+
+  private emitSprintDust(x: number, y: number, depth: number, dx: number, dy: number): void {
+    const direction = new Phaser.Math.Vector2(dx, dy).normalize();
+    const puff = this.add.image(x - direction.x * 9 + Phaser.Math.Between(-3, 3), y - direction.y * 8 + 7 + Phaser.Math.Between(-2, 2), "sprintDust")
+      .setDepth(depth - 1).setAlpha(0.72).setScale(Phaser.Math.FloatBetween(0.72, 0.96))
+      .setRotation(Math.atan2(dy, dx) * 0.14 + Phaser.Math.FloatBetween(-0.2, 0.2));
+    this.tweens.add({ targets: puff, x: puff.x - direction.x * 4, y: puff.y + 2, alpha: 0,
+      scaleX: puff.scaleX * 1.28, scaleY: puff.scaleY * 1.18, duration: 300, ease: "Quad.Out", onComplete: () => puff.destroy() });
+  }
+
+  private updateRelicAuraVisuals(time: number): void {
+    for (const item of this.loot) {
+      if (!item.aura) continue;
+      const visible = item.state !== "secured" && item.sprite.visible;
+      item.aura.setVisible(visible).setPosition(item.sprite.x, item.sprite.y + 4)
+        .setDepth(item.state === "carried" ? 61 : 24).setRotation(Math.sin(time / 1600) * 0.035)
+        .setAlpha(visible ? 0.31 + Math.sin(time / 520) * 0.055 : 0);
+    }
   }
 
   private updateLootVisibility(): void {
@@ -2935,11 +3009,12 @@ export class ExploreScene extends Phaser.Scene {
       // a wall cannot reveal the item through the fog.
       if (illuminated) item.lightRevealed = true;
       const withinLocalSight = distance <= BALANCE.vision.explorer.ambientRadius;
-      item.sprite.setVisible(
-        !blockedByWall && (
-          closeEnough || (item.lightRevealed && (withinLocalSight || illuminated))
-        )
-      );
+      const visible = !blockedByWall && (closeEnough || (item.lightRevealed && (withinLocalSight || illuminated)));
+      item.sprite.setVisible(visible);
+      if (visible && item.kind === "relic" && !item.discoveryCuePlayed) {
+        item.discoveryCuePlayed = true;
+        playGameCue(this, "relic-discovery");
+      }
     }
   }
 
@@ -3037,7 +3112,7 @@ export class ExploreScene extends Phaser.Scene {
       // Render just below the Explorer's feet so the item is visible while
       // its interaction position remains exactly where it was dropped.
       .setPosition(dropPoint.x, dropPoint.y + 22)
-      .setScale(item.kind === "relic" ? 0.42 : 0.34)
+      .setScale(item.kind === "relic" ? 0.92 : 0.34)
       .setDepth(59)
       .setAlpha(0.95)
       .setVisible(true);
@@ -3057,7 +3132,7 @@ export class ExploreScene extends Phaser.Scene {
       this.sound.play("coins", { volume: 0.35 });
       this.showMessage("Sold " + item.name + " for $" + item.value + ".", 2100);
     } else {
-      this.sound.play("doorOpen", { volume: 0.25 });
+      playGameCue(this, "relic-secured");
       this.showMessage(item.name + " secured. Keep going.", 2200);
       const secured = this.loot.filter((loot) => loot.kind === "relic" && loot.state === "secured").length;
       if (secured >= BALANCE.round.relicsToSecure) this.finishRun(true);
@@ -3212,9 +3287,8 @@ export class ExploreScene extends Phaser.Scene {
 
     const columns = BALANCE.world.columns;
     const rows = BALANCE.world.rows;
-    const cellWidth = 34;
-    const cellHeight = 24;
-    const gutter = 4;
+    const compactMap = this.scale.width < 560;
+    const cellWidth = compactMap ? 26 : 34, cellHeight = compactMap ? 19 : 24, gutter = compactMap ? 3 : 4;
     const boardWidth = columns * cellWidth + (columns - 1) * gutter;
     const boardHeight = rows * cellHeight + (rows - 1) * gutter;
     const startX = this.scale.width - boardWidth - 22;
@@ -3279,11 +3353,8 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private layoutMapLabel(width: number, height: number): void {
-    if (width < 430) {
-      this.mapLabel.setPosition(width - 14, height - 82).setOrigin(1, 0);
-    } else {
-      this.mapLabel.setPosition(width - 150, 18).setOrigin(0, 0);
-    }
+    this.mapLabel.setText(width < 560 ? "MAP  [M]" : "TEAM MAP  [M]")
+      .setPosition(width - 12, 14).setOrigin(1, 0);
   }
 
   private setupHudCamera(): void {
@@ -3302,78 +3373,73 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private layoutHud(width: number, height: number): void {
-    const compact = width < 600;
-    const panelWidth = Math.min(width - 20, compact ? 220 : 284);
-    const panelHeight = 160;
-    const x = 10;
-    const y = 10;
-
-    this.hudPanel.clear();
-    this.hudPanel.fillStyle(0x101116, 0.9);
+    const compact = width < 600, mapCompact = this.mapOpen && width < 400;
+    const panelWidth = Math.min(width - 20, compact ? (mapCompact ? 166 : 210) : 296);
+    const rows = this.networkRoom ? (mapCompact ? 5 : 6) : 5;
+    const font = compact ? (mapCompact ? 9 : 10) : 12, rowHeight = font + 3;
+    this.hudHealthOffset = 8 + rows * rowHeight + 3;
+    this.hudStaminaOffset = this.hudHealthOffset + 36;
+    const panelHeight = this.hudStaminaOffset + 34, x = 10, y = 10;
+    this.hudPanel.clear(); this.hudPanel.fillStyle(0x101116, 0.94);
     this.hudPanel.fillRoundedRect(x, y, panelWidth, panelHeight, 8);
-    this.hudPanel.lineStyle(1, 0x9b8668, 0.65);
-    this.hudPanel.strokeRoundedRect(x, y, panelWidth, panelHeight, 8);
-
-    this.hud.setPosition(x + 12, y + 8);
-    this.hud.setFontSize(compact ? 11 : 13);
+    this.hudPanel.lineStyle(1, 0x9b8668, 0.72); this.hudPanel.strokeRoundedRect(x, y, panelWidth, panelHeight, 8);
+    this.hud.setPosition(x + 12, y + 7).setFontSize(font).setLineSpacing(compact ? 1 : 2);
     this.hud.setWordWrapWidth(panelWidth - 24);
-    this.hudHealthText.setPosition(x + 12, y + 91);
-    this.hudStaminaText.setPosition(x + 12, y + 127);
+    this.hudHealthText.setPosition(x + 12, y + this.hudHealthOffset);
+    this.hudStaminaText.setPosition(x + 12, y + this.hudStaminaOffset);
     this.drawHudBars(panelWidth, x, y);
   }
 
   private drawHudBars(panelWidth: number, x: number, y: number): void {
-    const barX = x + (panelWidth < 250 ? 80 : 90);
-    const barWidth = Math.max(0, panelWidth - (barX - x) - 14);
-    const barHeight = 8;
+    const bx = x + 12, bw = Math.max(36, panelWidth - 24), bh = 7;
+    const hy = y + this.hudHealthOffset + 16, sy = y + this.hudStaminaOffset + 16;
     this.hudBars.clear();
-
-    this.hudBars.fillStyle(0x3a292b, 1);
-    this.hudBars.fillRoundedRect(barX, y + 93, barWidth, barHeight, 4);
+    this.hudBars.fillStyle(0x3a292b, 1); this.hudBars.fillRoundedRect(bx, hy, bw, bh, 3);
     this.hudBars.fillStyle(0xb65e59, 1);
-    this.hudBars.fillRoundedRect(
-      barX, y + 93,
-      Math.max(0, barWidth * Phaser.Math.Clamp(this.health / BALANCE.explorer.maxHealth, 0, 1)),
-      barHeight, 4
-    );
-
-    this.hudBars.fillStyle(0x38342b, 1);
-    this.hudBars.fillRoundedRect(barX, y + 129, barWidth, barHeight, 4);
+    this.hudBars.fillRoundedRect(bx, hy, Math.max(0, bw * Phaser.Math.Clamp(this.health / BALANCE.explorer.maxHealth, 0, 1)), bh, 3);
+    this.hudBars.fillStyle(0x38342b, 1); this.hudBars.fillRoundedRect(bx, sy, bw, bh, 3);
     this.hudBars.fillStyle(0xd0a75c, 1);
-    this.hudBars.fillRoundedRect(
-      barX, y + 129,
-      Math.max(0, barWidth * Phaser.Math.Clamp(this.stamina / 100, 0, 1)),
-      barHeight, 4
-    );
+    this.hudBars.fillRoundedRect(bx, sy, Math.max(0, bw * Phaser.Math.Clamp(this.stamina / 100, 0, 1)), bh, 3);
+  }
+
+  private layoutExplorerOverlays(width: number, height: number): void {
+    const compact = width < 560;
+    this.prompt.setPosition(width / 2, height - 31).setFontSize(compact ? 11 : 13)
+      .setWordWrapWidth(Math.max(180, width - 28));
+    const safeTop = 10 + this.hudStaminaOffset + 34;
+    const msgY = Math.max(safeTop + 44, Math.min(height * 0.38, height - 108));
+    this.message.setPosition(width / 2, msgY).setFontSize(compact ? 15 : 20)
+      .setWordWrapWidth(Math.max(180, width - 36));
   }
 
   private updateHud(): void {
-    const seconds = Math.ceil(this.remainingMs / 1000);
-    const minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
+    const seconds = Math.ceil(this.remainingMs / 1000), minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
     const remainder = (seconds % 60).toString().padStart(2, "0");
     const relics = this.loot.filter((item) => item.kind === "relic" && item.state === "secured").length;
-    const carriedName = this.carried ? this.carried.name : "Nothing";
-    this.hud.setText(
-      "THE MANSION  ·  " + minutes + ":" + remainder +
-      "\nMONEY  $" + this.money + "     RELICS  " + relics + "/" + BALANCE.round.relicsToSecure +
-      "\nCARRYING  " + carriedName +
-      "\nMEDICAL  " + this.bandages + " BANDAGE  ·  " + this.medkits + " MEDKIT" +
-      (this.networkRoom
-        ? "\nONLINE  " + this.networkRoom.roomCode + "   " + this.networkPlayerCount + "/3 EXPLORERS"
-        : "")
-    );
-
-    const healthLabel = this.lifeState === LIFE_STATES.ALIVE
+    const carried = this.carried ? this.carried.name : "Nothing";
+    const shortCarry = carried.length > 19 ? carried.slice(0, 17) + "…" : carried;
+    const mapCompact = this.mapOpen && this.scale.width < 400;
+    this.hud.setText("MANSION  " + minutes + ":" + remainder +
+      "\n$" + this.money + "  ·  RELICS  " + relics + "/" + BALANCE.round.relicsToSecure +
+      "\nCARRY  " + shortCarry +
+      "\nMED  " + this.bandages + " BANDAGE  ·  " + this.medkits + " KIT" +
+      (this.networkRoom && !mapCompact ? "\nROOM  " + this.networkRoom.roomCode + "  ·  " + this.networkPlayerCount + "/3" : "") +
+      "\nV  AMBIENCE  " + (this.ambientEnabled ? "ON" : "OFF"));
+    this.hudHealthText.setText(this.lifeState === LIFE_STATES.ALIVE
       ? "HP  " + Math.round(this.health) + "/" + BALANCE.explorer.maxHealth
-      : this.lifeState === LIFE_STATES.DOWNED
-        ? "DOWNED  " + Math.ceil(this.downedMsRemaining / 1000) + "s"
-        : "RESPAWN  " + Math.ceil(this.respawnMsRemaining / 1000) + "s";
-    this.hudHealthText.setText(healthLabel);
-    this.hudStaminaText.setText(
-      "STAMINA  " + Math.round(this.stamina) + "%  ·  " + this.lastMode.toUpperCase()
-    );
-    const panelWidth = Math.min(this.scale.width - 20, this.scale.width < 600 ? 220 : 284);
-    this.drawHudBars(panelWidth, 10, 10);
+      : this.lifeState === LIFE_STATES.DOWNED ? "DOWNED  " + Math.ceil(this.downedMsRemaining / 1000) + "s"
+      : "RESPAWN  " + Math.ceil(this.respawnMsRemaining / 1000) + "s");
+    this.hudStaminaText.setText("STAMINA  " + Math.round(this.stamina) + "%  ·  " + this.lastMode.toUpperCase());
+    const compact = this.scale.width < 600;
+    this.drawHudBars(Math.min(this.scale.width - 20, compact ? (mapCompact ? 166 : 210) : 296), 10, 10);
+  }
+
+  private toggleAmbient(): void {
+    this.ambientEnabled = !this.ambientEnabled;
+    this.ambientStopper?.();
+    this.ambientStopper = this.ambientEnabled ? startAmbientDrone(this) : null;
+    this.showMessage(this.ambientEnabled ? "Mansion ambience enabled." : "Mansion ambience muted.", 1300);
+    this.updateHud();
   }
 
   private showMessage(text: string, durationMs: number): void {
@@ -3451,6 +3517,8 @@ export class ExploreScene extends Phaser.Scene {
 
   private handleSceneShutdown(): void {
     this.input.keyboard?.off("keydown", this.handleSceneKeydown, this);
+    this.ambientStopper?.();
+    this.ambientStopper = null;
     this.networkRoom?.close();
     this.fogImage.destroy();
     if (this.textures.exists(FOG_TEXTURE_KEY)) {

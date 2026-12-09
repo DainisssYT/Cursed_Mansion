@@ -115,3 +115,17 @@ The most valuable order for the next implementation steps is:
 - [Dark Fantasy item sprites](https://opengameart.org/content/dark-fantasy-item-sprites) — CC0.
 - [CC0 Gem Icons](https://opengameart.org/content/cc0-gem-icons) — CC0.
 - [Kenney support/licensing FAQ](https://kenney.nl/support) — Kenney states its asset pages are CC0/public domain.
+
+
+## Runtime effects implemented on this branch
+
+The branch uses original lightweight project artwork and synthesized sounds rather than bundling optional third-party ZIPs wholesale. This keeps the game close to its muted Kenney/cartoon palette and avoids adding large binary files:
+
+- Two separate 24 px relic icons: framed violet glass for the Cursed Mirror, and a warm gold/ivory shrine reliquary for the Chapel Reliquary.
+- Two restrained 64 px ground auras with square motes. They follow their relics when carried and obey the same sprite visibility/light/fog rules; they do not reveal relics through walls or send new information to the Entity.
+- Short-lived, stride-timed warm dust puffs for actual sprint movement, including host-simulated remote Explorers. Particles are cosmetic and do not create or change noise events.
+- Original synthesized relic-discovery, relic-secured, Wisp-warning and sprint-thump cues, plus a quiet mansion drone. Press **V** to mute/unmute ambience. Existing Kenney footsteps, door sounds and coin sound remain in use.
+- Explorer HUD spacing is calculated from status rows before positioning HP/stamina and bars. The team map label stays in the top-right and shrinks on narrow screens; prompt and message overlays wrap to the viewport.
+- Entity ability controls use a responsive two/three-column dock above the resource panel instead of a fixed right-hand stack. The upgrade list becomes a modal surface on compact screens so it cannot collide with ability controls or the resource readout.
+
+Original SVG effects are under `public/assets/effects` with a CC0 notice. Synthesized audio is generated at runtime by `src/client/audio/gameAudio.ts`, adding no downloaded audio bundle weight. The linked CC0 itch.io packs remain optional alternatives, not runtime dependencies.
