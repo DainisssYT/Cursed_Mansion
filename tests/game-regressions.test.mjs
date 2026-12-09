@@ -2086,7 +2086,7 @@ test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate 
   assert.ok(scene.includes("?? -1"));
   assert.ok(scene.includes("private updateDoorBarricades(time: number): void"));
   assert.ok(scene.includes("BALANCE.entity.barricadeDurationMs"));
-  assert.ok(gameData.includes("barricadeUnlockDread: 0"));
+  assert.ok(gameData.includes("barricadeUnlockDread: 60"));
   assert.ok(gameData.includes("barricadeInfluenceCost: 20"));
   assert.ok(gameData.includes("barricadeCooldownMs: 25_000"));
   assert.ok(gameData.includes("rearrangeRoomsUnlockDread: 200"));
@@ -2123,7 +2123,7 @@ test("Entity gameplay thresholds use lifetime Dread while purchases spend the cu
     .includes("this.entityProgression.dreadEarned < BALANCE.entity.barricadeUnlockDread"));
   assert.ok(gameData.includes("wispUnlockDread: 80"));
   assert.ok(gameData.includes("hauntedFurnitureUnlockDread: 0"));
-  assert.ok(gameData.includes("barricadeUnlockDread: 0"));
+  assert.ok(gameData.includes("barricadeUnlockDread: 60"));
   assert.ok(gameData.includes("rearrangeRoomsUnlockDread: 200"));
   const purchaseMethod = scene.slice(buyStart, scene.indexOf("private getNoiseExpiryAt", buyStart));
   assert.ok(purchaseMethod.includes("purchaseEntityUpgradeState(this.entityProgression, key, costs[key])"));
