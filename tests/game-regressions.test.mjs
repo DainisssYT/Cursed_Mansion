@@ -52,6 +52,8 @@ import {
   createJoinMessage,
   createReadyMessage,
   createStartMessage,
+  createRoleAssignmentMessage,
+  isValidRoleAssignmentMessage,
   isValidReadyMessage,
   isValidStartMessage,
   createRoleFilteredSnapshot,
@@ -509,9 +511,10 @@ test("room codes are four letters, normalized, and produce stable PeerJS IDs", (
 test("network join and input messages are versioned and contain requests, not authority", () => {
   const join = createJoinMessage(ROLES.EXPLORER, "  Player One  ");
   assert.equal(join.version, 1);
-  assert.equal(join.role, ROLES.EXPLORER);
+  assert.equal("role" in join, false);
   assert.equal(join.displayName, "Player One");
   assert.equal(isValidJoinMessage(join), true);
+  assert.equal(isValidJoinMessage({ ...join, role: ROLES.ENTITY }), false);
   assert.equal(isValidJoinMessage({ ...join, playerId: "forged" }), false);
   assert.equal(isValidJoinMessage(createJoinMessage("spectator", "Someone")), false);
 
@@ -533,12 +536,14 @@ test("network join and input messages are versioned and contain requests, not au
   assert.equal(isValidInputMessage({ ...input, sequence: -1 }), false);
 });
 
-test("host role assignment allows one Entity and up to three Explorers", () => {
-  const players = [{ role: ROLES.ENTITY }, { role: ROLES.EXPLORER }, { role: ROLES.EXPLORER }];
-  assert.equal(assignAvailableRole(players, ROLES.ENTITY), null);
-  assert.equal(assignAvailableRole(players, ROLES.EXPLORER), ROLES.EXPLORER);
-  assert.equal(assignAvailableRole([...players, { role: ROLES.EXPLORER }], ROLES.EXPLORER), null);
+test("all joining seats start pending and the host assigns the Entity", () => {
+  const players = [{ role: ROLES.EXPLORER }];
+  assert.equal(assignAvailableRole(players, ROLES.PENDING), ROLES.PENDING);
+  assert.equal(assignAvailableRole([...players, { role: ROLES.PENDING }, { role: ROLES.PENDING }], ROLES.PENDING), ROLES.PENDING);
+  assert.equal(assignAvailableRole([...players, { role: ROLES.PENDING }, { role: ROLES.PENDING }, { role: ROLES.PENDING }], ROLES.PENDING), null);
   assert.equal(assignAvailableRole(players, "observer"), null);
+  assert.equal(isValidRoleAssignmentMessage(createRoleAssignmentMessage(ROLES.ENTITY)), true);
+  assert.equal(isValidRoleAssignmentMessage(createRoleAssignmentMessage(ROLES.PENDING)), false);
 });
 
 test("Entity snapshots contain noise and temporary spots but never live Explorer coordinates", () => {
@@ -594,10 +599,14 @@ test("PeerJS host and guest establish a room and exchange host-authoritative inp
     callbacks: { onSnapshot: (snapshot) => snapshots.push(snapshot) }
   });
 
-  assert.equal(guest.localPlayer.role, ROLES.EXPLORER);
+  assert.equal(guest.localPlayer.role, ROLES.PENDING);
   assert.equal(host.worldSeed, 4022026);
   assert.equal(guest.worldSeed, 4022026);
   assert.equal(host.getPlayers().length, 2);
+  assert.equal(host.assignEntity(guest.localPlayer.id), true);
+  assert.equal(guest.localPlayer.role, ROLES.ENTITY);
+  assert.equal(guest.sendReady(true), true);
+  assert.equal(host.startGame(), true);
   assert.equal(guest.sendInput({ up: true, sprint: true }), true);
   assert.equal(inputs.length, 1);
   assert.deepEqual(inputs[0].keys.up, true);
@@ -625,7 +634,7 @@ test("PeerJS host and guest establish a room and exchange host-authoritative inp
   };
   assert.equal(host.broadcastSnapshot(state), 1);
   assert.equal(snapshots.length, 1);
-  assert.equal(snapshots[0].players.length, 2);
+  assert.equal("players" in snapshots[0], false);
   assert.equal(snapshots[0].worldSeed, 4022026);
   assert.equal(snapshots[0].rooms[0].type, "t-junction");
   assert.equal(snapshots[0].doors[0].open, true);
@@ -635,7 +644,7 @@ test("PeerJS host and guest establish a room and exchange host-authoritative inp
   host.close();
 });
 
-test("multiplayer lobby waits for guest Ready and host Start instead of auto-starting on join", async () => {
+test("multiplayer lobby waits for guest Ready and host Start; Entity role is host-assigned", async () => {
   FakePeer.peers.clear();
   let starts = 0;
   const host = await PeerRoom.createHost({
@@ -648,6 +657,7 @@ test("multiplayer lobby waits for guest Ready and host Start instead of auto-sta
   });
 
   assert.equal(host.getPlayers().length, 2);
+  assert.equal(host.getPlayers().find((player) => player.displayName === "Guest").role, ROLES.PENDING);
   assert.equal(host.getPlayers().find((player) => player.displayName === "Guest").ready, false);
   assert.equal(isValidReadyMessage(createReadyMessage(true)), true);
   assert.equal(isValidReadyMessage({ ...createReadyMessage(true), extra: 1 }), false);
@@ -655,6 +665,9 @@ test("multiplayer lobby waits for guest Ready and host Start instead of auto-sta
   assert.equal(guest.sendReady(true), true);
   assert.equal(host.getPlayers().find((player) => player.displayName === "Guest").ready, true);
   assert.equal(starts, 0);
+  assert.equal(host.startGame(), false);
+  assert.equal(host.assignEntity(guest.localPlayer.id), true);
+  assert.equal(guest.localPlayer.role, ROLES.ENTITY);
   assert.equal(host.startGame(), true);
   assert.equal(starts, 1);
   assert.equal(host.startGame(), false);
@@ -663,25 +676,43 @@ test("multiplayer lobby waits for guest Ready and host Start instead of auto-sta
   host.close();
 });
 
-test("PeerJS rooms reject a second Entity role instead of silently assigning it", async () => {
+test("joiners cannot choose their own role and the host can move the Entity assignment", async () => {
   FakePeer.peers.clear();
   const host = await PeerRoom.createHost({
-    role: ROLES.ENTITY,
-    displayName: "Entity",
+    role: ROLES.EXPLORER,
+    displayName: "Host",
     peerFactory: (id) => new FakePeer(id),
     codeFactory: () => "WXYZ"
   });
+  const first = await PeerRoom.join({
+    roomCode: host.roomCode, role: ROLES.ENTITY, displayName: "First",
+    peerFactory: (id) => new FakePeer(id)
+  });
+  const second = await PeerRoom.join({
+    roomCode: host.roomCode, role: ROLES.EXPLORER, displayName: "Second",
+    peerFactory: (id) => new FakePeer(id)
+  });
 
-  await assert.rejects(
-    PeerRoom.join({
-      roomCode: host.roomCode,
-      role: ROLES.ENTITY,
-      displayName: "Impostor",
-      peerFactory: (id) => new FakePeer(id)
-    }),
-    /already has an Entity/
-  );
-  assert.equal(host.getPlayers().length, 1);
+  assert.equal(first.localPlayer.role, ROLES.PENDING);
+  assert.equal(second.localPlayer.role, ROLES.PENDING);
+  assert.equal(host.assignEntity(first.localPlayer.id), true);
+  assert.equal(first.localPlayer.role, ROLES.ENTITY);
+  assert.equal(second.localPlayer.role, ROLES.EXPLORER);
+  assert.equal(host.assignEntity(second.localPlayer.id), true);
+  assert.equal(first.localPlayer.role, ROLES.EXPLORER);
+  assert.equal(second.localPlayer.role, ROLES.ENTITY);
+
+  const lateJoiner = await PeerRoom.join({
+    roomCode: host.roomCode, role: ROLES.ENTITY, displayName: "Late Joiner",
+    peerFactory: (id) => new FakePeer(id)
+  });
+  assert.equal(lateJoiner.localPlayer.role, ROLES.EXPLORER);
+  assert.equal(host.getPlayers().find((player) => player.id === lateJoiner.localPlayer.id).role, ROLES.EXPLORER);
+  assert.equal(host.assignEntity(host.localPlayer.id), false);
+
+  lateJoiner.close();
+  first.close();
+  second.close();
   host.close();
 });
 
@@ -702,6 +733,7 @@ test("PeerJS broadcasts an Entity-specific snapshot without Explorer coordinates
     peerFactory: (id) => new FakePeer(id),
     callbacks: { onSnapshot: (snapshot) => snapshots.push(snapshot) }
   });
+  assert.equal(host.assignEntity(entity.localPlayer.id), true);
 
   host.broadcastSnapshot({
     sequence: 2,
@@ -744,7 +776,7 @@ test("a dropped item at the van can be picked up again before van fallback messa
   assert.ok(method.includes("if (!item)"));
 });
 
-test("the menu registers online create/join actions and the lobby is a Phaser scene", async () => {
+test("the menu has one role-neutral Join Lobby action and the lobby is a Phaser scene", async () => {
   const [menu, main, lobby] = await Promise.all([
     readFile(new URL("../src/client/scenes/MenuScene.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/main.ts", import.meta.url), "utf8"),
@@ -752,21 +784,24 @@ test("the menu registers online create/join actions and the lobby is a Phaser sc
   ]);
 
   assert.ok(menu.includes('"CREATE ONLINE ROOM"'));
-  assert.ok(menu.includes('"JOIN AS EXPLORER"'));
-  assert.ok(menu.includes('"JOIN AS ENTITY"'));
+  assert.ok(menu.includes('"JOIN LOBBY"'));
+  assert.ok(!menu.includes('"JOIN AS EXPLORER"'));
+  assert.ok(!menu.includes('"JOIN AS ENTITY"'));
   assert.ok(menu.includes('this.startNetworkLobby("host")'));
   assert.ok(menu.includes('this.startNetworkLobby("join")'));
-  assert.ok(menu.includes('this.startNetworkLobby("join-entity")'));
+  assert.ok(!menu.includes('this.startNetworkLobby("join-entity")'));
   assert.ok(main.includes("import { NetworkLobbyScene }"));
   assert.ok(main.includes("import { EntityScene }"));
   assert.ok(main.includes("scene: [MenuScene, NetworkLobbyScene, ExploreScene, EntityScene]"));
   assert.ok(lobby.includes('super("NetworkLobbyScene")'));
   assert.ok(lobby.includes("PeerRoom.createHost"));
   assert.ok(lobby.includes("PeerRoom.join"));
+  assert.ok(lobby.includes("this.networkRoom.assignEntity(playerId)"));
+  assert.ok(lobby.includes("window.confirm"));
   assert.ok(lobby.includes("this.networkRoom.startGame()"));
   assert.ok(lobby.includes("this.networkRoom.sendReady(nextReady)"));
   assert.ok(lobby.includes('onStart: () => this.startOnlineGame()'));
-  assert.ok(lobby.includes("Waiting for everyone to press READY"));
+  assert.ok(lobby.includes("Choose which connected player will control the Entity."));
   assert.ok(!lobby.includes("this.pendingStart"));
   assert.ok(lobby.includes("this.worldSeed = Math.floor(Math.random() * 0x1_0000_0000) >>> 0"));
   assert.ok(lobby.includes("this.seedDigits = String(this.worldSeed)"));
@@ -1000,7 +1035,7 @@ test("Entity snapshots contain noise, temporary marks and resources but no Explo
   }
 });
 
-test("Entity can be joined from the menu and routes into a separate overhead scene", async () => {
+test("the host can assign a joining player as Entity and route them to the overhead scene", async () => {
   const [menu, lobby, main, entity] = await Promise.all([
     readFile(new URL("../src/client/scenes/MenuScene.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/client/scenes/NetworkLobbyScene.ts", import.meta.url), "utf8"),
@@ -1008,11 +1043,13 @@ test("Entity can be joined from the menu and routes into a separate overhead sce
     readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8")
   ]);
 
-  assert.ok(menu.includes('"JOIN AS ENTITY"'));
-  assert.ok(menu.includes('this.startNetworkLobby("join-entity")'));
-  assert.ok(lobby.includes('role: this.mode === "join-entity" ? "entity" : "explorer"'));
-  assert.ok(lobby.includes('player.role === "entity" ? "Entity" : player.displayName'));
-  assert.ok(lobby.includes('this.mode === "join-entity" ? "EntityScene" : "ExploreScene"'));
+  assert.ok(menu.includes('"JOIN LOBBY"'));
+  assert.ok(!menu.includes('"JOIN AS ENTITY"'));
+  assert.ok(!menu.includes('"JOIN AS EXPLORER"'));
+  assert.ok(!menu.includes('this.startNetworkLobby("join-entity")'));
+  assert.ok(lobby.includes('displayName: "Guest Explorer"'));
+  assert.ok(lobby.includes("onRoleChanged: (role) =>"));
+  assert.ok(lobby.includes('this.networkRoom.localPlayer.role === "entity" ? "EntityScene" : "ExploreScene"'));
   assert.ok(main.includes("import { EntityScene }"));
   assert.ok(main.includes("ExploreScene, EntityScene"));
   assert.ok(entity.includes('super("EntityScene")'));
@@ -1083,6 +1120,7 @@ test("a multiplayer room supports three Explorers and one separate Entity seat",
     displayName: "The Entity",
     peerFactory: (id) => new FakePeer(id)
   });
+  assert.equal(host.assignEntity(entity.localPlayer.id), true);
 
   assert.equal(host.getPlayers().length, 4);
   assert.equal(host.getPlayers().filter((player) => player.role === ROLES.EXPLORER).length, 3);
@@ -1096,7 +1134,7 @@ test("a multiplayer room supports three Explorers and one separate Entity seat",
       displayName: "Explorer Four",
       peerFactory: (id) => new FakePeer(id)
     }),
-    /already has three Explorers/
+    /maximum number of players/
   );
 
   entity.close();
@@ -1121,6 +1159,9 @@ test("Entity ability input reaches the host with Entity role and is not movement
     displayName: "The Entity",
     peerFactory: (id) => new FakePeer(id)
   });
+  assert.equal(host.assignEntity(entity.localPlayer.id), true);
+  assert.equal(entity.sendReady(true), true);
+  assert.equal(host.startGame(), true);
 
   entity.sendInput({ entityPulse: true, up: true, right: true });
   assert.equal(inputs.length, 1);

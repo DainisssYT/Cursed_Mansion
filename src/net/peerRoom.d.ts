@@ -2,7 +2,7 @@ import type { InputKeys } from "./protocol.js";
 
 export interface PeerRoomPlayer {
   id: string;
-  role: "explorer" | "entity";
+  role: "pending" | "explorer" | "entity";
   displayName: string;
   ready?: boolean;
 }
@@ -14,10 +14,12 @@ export interface PeerRoomCallbacks {
   onPlayerLeft?: (playerId: string) => void;
   onPlayersChanged?: (players: PeerRoomPlayer[]) => void;
   onPlayerReady?: (player: PeerRoomPlayer) => void;
+  onRoleChanged?: (role: "explorer" | "entity") => void;
+  onReadyChanged?: (ready: boolean) => void;
   onStart?: () => void;
   onInput?: (input: {
     playerId: string;
-    role: "explorer" | "entity";
+    role: "pending" | "explorer" | "entity";
     sequence: number;
     keys: Required<InputKeys>;
   }) => void;
@@ -25,7 +27,7 @@ export interface PeerRoomCallbacks {
 }
 
 export interface PeerRoomOptions {
-  role: "explorer" | "entity";
+  role?: "explorer" | "entity";
   displayName: string;
   callbacks?: PeerRoomCallbacks;
   peerFactory?: (id?: string) => Promise<unknown> | unknown;
@@ -37,7 +39,7 @@ export class PeerRoom {
   readonly isHost: boolean;
   readonly localPlayer: PeerRoomPlayer;
 
-  static createHost(options: PeerRoomOptions & {
+  static createHost(options: Omit<PeerRoomOptions, "role"> & { role: "explorer";
     codeFactory?: () => string;
     attempts?: number;
     worldSeed?: number;
@@ -48,6 +50,7 @@ export class PeerRoom {
   setCallbacks(callbacks?: PeerRoomCallbacks): void;
   getPlayers(): PeerRoomPlayer[];
   sendReady(ready?: boolean): boolean;
+  assignEntity(playerId: string): boolean;
   startGame(): boolean;
   sendInput(keys: InputKeys): boolean;
   broadcastSnapshot(state: Record<string, unknown>): number;

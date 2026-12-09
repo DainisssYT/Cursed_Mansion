@@ -3,7 +3,8 @@ export const ROOM_CODE_LENGTH = 4;
 export const MAX_EXPLORERS = 3;
 export const ROLES = Object.freeze({
   EXPLORER: "explorer",
-  ENTITY: "entity"
+  ENTITY: "entity",
+  PENDING: "pending"
 });
 
 const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -45,12 +46,14 @@ function safeDisplayName(value) {
   return name || "Explorer";
 }
 
-export function createJoinMessage(role, displayName) {
-  if (!isRole(role)) return null;
+export function createJoinMessage(roleOrDisplayName, legacyDisplayName) {
+  // Accept the old call shape for compatibility, but never transmit a
+  // requested role. The host assigns every joining player's role.
+  if (legacyDisplayName !== undefined && !isRole(roleOrDisplayName)) return null;
+  const displayName = legacyDisplayName ?? roleOrDisplayName;
   return {
     version: NETWORK_PROTOCOL_VERSION,
     type: "join",
-    role,
     displayName: safeDisplayName(displayName)
   };
 }
@@ -97,6 +100,18 @@ export function isValidStartMessage(message) {
     Object.keys(message).every((key) => ["version", "type"].includes(key)));
 }
 
+export function createRoleAssignmentMessage(role) {
+  if (!isRole(role)) return null;
+  return { version: NETWORK_PROTOCOL_VERSION, type: "role-assignment", role };
+}
+
+export function isValidRoleAssignmentMessage(message) {
+  return Boolean(message && typeof message === "object" && !Array.isArray(message) &&
+    message.version === NETWORK_PROTOCOL_VERSION && message.type === "role-assignment" &&
+    Object.keys(message).every((key) => ["version", "type", "role"].includes(key)) &&
+    isRole(message.role));
+}
+
 export function isValidJoinMessage(message) {
   return Boolean(
     message &&
@@ -104,8 +119,7 @@ export function isValidJoinMessage(message) {
     !Array.isArray(message) &&
     message.version === NETWORK_PROTOCOL_VERSION &&
     message.type === "join" &&
-    Object.keys(message).every((key) => ["version", "type", "role", "displayName"].includes(key)) &&
-    isRole(message.role) &&
+    Object.keys(message).every((key) => ["version", "type", "displayName"].includes(key)) &&
     typeof message.displayName === "string" &&
     message.displayName.length > 0 &&
     message.displayName.length <= 20
@@ -115,11 +129,15 @@ export function isValidJoinMessage(message) {
 // Host-side seat assignment. The host must call this before accepting a
 // connection and store the returned role; clients never assign their own ID.
 export function assignAvailableRole(players, requestedRole) {
-  if (!isRole(requestedRole)) return null;
   const list = Array.isArray(players) ? players : [];
+  if (requestedRole === ROLES.PENDING) {
+    // One host plus at most three guest candidates fits the existing four-seat
+    // architecture: one Entity and up to three Explorers including the host.
+    return list.length < MAX_EXPLORERS + 1 ? ROLES.PENDING : null;
+  }
+  if (!isRole(requestedRole)) return null;
   const entityCount = list.filter((player) => player?.role === ROLES.ENTITY).length;
   const explorerCount = list.filter((player) => player?.role === ROLES.EXPLORER).length;
-
   if (requestedRole === ROLES.ENTITY) return entityCount === 0 ? ROLES.ENTITY : null;
   return explorerCount < MAX_EXPLORERS ? ROLES.EXPLORER : null;
 }

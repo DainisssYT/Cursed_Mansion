@@ -3,11 +3,11 @@ import { PeerRoom } from "../../net/peerRoom.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
 
 interface LobbySceneData {
-  mode?: "host" | "join" | "join-entity";
+  mode?: "host" | "join";
 }
 
 export class NetworkLobbyScene extends Phaser.Scene {
-  private mode: "host" | "join" | "join-entity" = "host";
+  private mode: "host" | "join" = "host";
   private roomCode = "";
   private codeText!: Phaser.GameObjects.Text;
   private statusText!: Phaser.GameObjects.Text;
@@ -21,6 +21,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
   private lobbyClosed = false;
   private ready = false;
   private readyButtonText?: Phaser.GameObjects.Text;
+  private hostRosterObjects: Phaser.GameObjects.GameObject[] = [];
 
   constructor() {
     super("NetworkLobbyScene");
@@ -36,7 +37,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
   }
 
   create(data: LobbySceneData = {}): void {
-    this.mode = data.mode === "join" || data.mode === "join-entity" ? data.mode : "host";
+    this.mode = data.mode === "join" ? "join" : "host";
     if (this.mode === "host") {
       // Phaser reuses scene instances between visits; choose a fresh default
       // seed for every new lobby unless the host edits it below.
@@ -83,15 +84,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
       this.input.keyboard?.on("keydown", this.handleHostSeedKeydown, this);
     }
 
-    this.addReadableText(centerX, this.scale.height * 0.68,
-      "Peer-to-peer room · One host · Up to three Explorers", {
-        fontFamily: "Arial, sans-serif",
-        fontSize: "11px",
-        color: "#82796f",
-        letterSpacing: 1
-      }).setOrigin(0.5);
-
-    this.addActionButton(centerX, this.scale.height * 0.90, "BACK TO MENU", () => this.backToMenu());
+    this.addActionButton(centerX, this.scale.height * 0.92, "BACK TO MENU", () => this.backToMenu());
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
 
@@ -153,7 +146,12 @@ export class NetworkLobbyScene extends Phaser.Scene {
       this.networkRoom = room;
       this.roomCode = room.roomCode;
       this.codeText.setText(this.roomCode.split("").join(" "));
-      this.addActionButton(this.scale.width / 2, this.scale.height * 0.80, "START EXPEDITION", () => this.requestHostStart());
+      this.addActionButton(
+        this.scale.width / 2,
+        this.scale.height * 0.84,
+        "START EXPEDITION",
+        () => this.requestHostStart()
+      );
       this.updateHostLobbyStatus(room.getPlayers());
     } catch (error) {
       this.statusText.setText("Could not create a room: " + this.errorMessage(error));
@@ -252,10 +250,17 @@ export class NetworkLobbyScene extends Phaser.Scene {
     try {
       const room = await PeerRoom.join({
         roomCode: this.roomCode,
-        role: this.mode === "join-entity" ? "entity" : "explorer",
-        displayName: this.mode === "join-entity" ? "The Entity" : "Guest Explorer",
+        displayName: "Guest Explorer",
         callbacks: {
           onStart: () => this.startOnlineGame(),
+          onRoleChanged: (role) => {
+            if (this.statusText?.active) {
+              this.statusText.setText(
+                "The host assigned you as " + role.toUpperCase() +
+                (this.ready ? ". You are READY; waiting for the host to start." : ". Press READY when you are ready.")
+              );
+            }
+          },
           onError: (error) => {
             if (this.statusText?.active) this.statusText.setText("Connection error: " + error.message);
           }
@@ -273,7 +278,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
         "READY",
         () => this.toggleReady()
       );
-      this.statusText.setText("Connected. Press READY when you are ready; the host starts the expedition.");
+      this.statusText.setText("Connected. Waiting for the host to assign your role; you can press READY meanwhile.");
     } catch (error) {
       this.joining = false;
       this.statusText.setText(this.errorMessage(error) + "  ·  Check the code and try again.");
@@ -283,18 +288,44 @@ export class NetworkLobbyScene extends Phaser.Scene {
   private updateHostLobbyStatus(players: Array<{ id: string; role: string; displayName: string; ready?: boolean }>): void {
     if (!this.statusText?.active || !this.networkRoom || this.mode !== "host") return;
     const guests = players.filter((player) => player.id !== this.networkRoom!.localPlayer.id);
-    if (guests.length === 0) {
-      this.statusText.setText("Room created. Share the code; connected players must READY before you start.");
-      return;
-    }
     const readyCount = guests.filter((player) => player.ready === true).length;
-    const names = guests.map((player) =>
-      (player.role === "entity" ? "Entity" : player.displayName) + (player.ready ? " ✓" : " · waiting")
-    );
-    this.statusText.setText(
-      readyCount + "/" + guests.length + " players ready\n" + names.join("  ·  ") +
-      (readyCount === guests.length ? "\nAll set. The host can start the expedition." : "\nWaiting for everyone to press READY.")
-    );
+    const entity = guests.find((player) => player.role === "entity");
+
+    this.statusText.setText(guests.length === 0
+      ? "Room created. Share the code with your players."
+      : readyCount + "/" + guests.length + " players ready · " +
+        (entity ? entity.displayName + " is the Entity." : "No Entity selected.") +
+        "\nChoose which connected player will control the Entity.");
+
+    for (const object of this.hostRosterObjects) object.destroy();
+    this.hostRosterObjects = [];
+    guests.forEach((player, index) => {
+      const x = this.scale.width / 2;
+      const y = this.scale.height * 0.63 + index * 36;
+      const isEntity = player.role === "entity";
+      const label = (isEntity ? "ENTITY ✓  ·  " : "MAKE ENTITY  ·  ") +
+        player.displayName + (player.ready ? "  ·  READY" : "  ·  NOT READY");
+      const button = this.add.rectangle(x, y, 300, 30, isEntity ? 0x76513f : 0x514b55)
+        .setStrokeStyle(1, isEntity ? 0xe0b77d : 0x9b8c81)
+        .setInteractive({ useHandCursor: true });
+      const text = this.addReadableText(x, y, label, {
+        fontFamily: "Arial, sans-serif",
+        fontSize: "10px",
+        color: "#fff1d9",
+        letterSpacing: 1
+      }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+      const assign = () => this.assignEntity(player.id);
+      button.on("pointerdown", assign);
+      text.on("pointerdown", assign);
+      this.hostRosterObjects.push(button, text);
+    });
+  }
+
+  private assignEntity(playerId: string): void {
+    if (this.mode !== "host" || !this.networkRoom || this.launching) return;
+    if (!this.networkRoom.assignEntity(playerId)) {
+      this.statusText.setText("Could not assign that player as the Entity.");
+    }
   }
 
   private requestHostStart(): void {
@@ -302,10 +333,26 @@ export class NetworkLobbyScene extends Phaser.Scene {
     const guests = this.networkRoom.getPlayers().filter(
       (player) => player.id !== this.networkRoom!.localPlayer.id
     );
+    if (guests.length === 0) {
+      this.statusText.setText("At least one other player must join to control the Entity.");
+      return;
+    }
     const notReady = guests.filter((player) => player.ready !== true);
     if (notReady.length > 0) {
       this.statusText.setText("Waiting for " + notReady.map((player) => player.displayName).join(", ") + " to press READY.");
       return;
+    }
+    const selectedEntity = guests.find((player) => player.role === "entity");
+    if (!selectedEntity) {
+      const confirmed = typeof window !== "undefined" && window.confirm(
+        "You have not assigned an Entity. Are you sure you want to start with a randomly selected player controlling the Entity?"
+      );
+      if (!confirmed) return;
+      const randomPlayer = guests[Math.floor(Math.random() * guests.length)];
+      if (!this.networkRoom.assignEntity(randomPlayer.id)) {
+        this.statusText.setText("Could not assign a random player as the Entity.");
+        return;
+      }
     }
     if (!this.networkRoom.startGame()) {
       this.statusText.setText("Could not start the expedition. Check the room connection.");
@@ -331,7 +378,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
   private startOnlineGame(): void {
     if (this.launching || !this.networkRoom) return;
     this.launching = true;
-    const sceneName = this.mode === "join-entity" ? "EntityScene" : "ExploreScene";
+    const sceneName = this.networkRoom.localPlayer.role === "entity" ? "EntityScene" : "ExploreScene";
     this.scene.start(sceneName, {
       networkRoom: this.networkRoom,
       networkMode: this.mode === "host" ? "host" : "client"
@@ -352,6 +399,8 @@ export class NetworkLobbyScene extends Phaser.Scene {
     this.lobbyClosed = true;
     this.input.keyboard?.off("keydown", this.handleJoinKeydown, this);
     this.input.keyboard?.off("keydown", this.handleHostSeedKeydown, this);
+    for (const object of this.hostRosterObjects) object.destroy();
+    this.hostRosterObjects = [];
     if (!this.launching) this.networkRoom?.close();
   }
 }
