@@ -1011,7 +1011,7 @@ test("Entity can be joined from the menu and routes into a separate overhead sce
   assert.ok(menu.includes('"JOIN AS ENTITY"'));
   assert.ok(menu.includes('this.startNetworkLobby("join-entity")'));
   assert.ok(lobby.includes('role: this.mode === "join-entity" ? "entity" : "explorer"'));
-  assert.ok(lobby.includes('player.role === "entity" ? "The Entity" : player.displayName'));
+  assert.ok(lobby.includes('player.role === "entity" ? "Entity" : player.displayName'));
   assert.ok(lobby.includes('this.mode === "join-entity" ? "EntityScene" : "ExploreScene"'));
   assert.ok(main.includes("import { EntityScene }"));
   assert.ok(main.includes("ExploreScene, EntityScene"));
