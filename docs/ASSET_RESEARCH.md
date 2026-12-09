@@ -77,6 +77,8 @@ Keep sound volume settings separate for SFX and ambience, and make sure ambience
 
 The main direction is now a playable 12-room co-op prototype, so the next substantial milestone in the original plan is **Milestone 8: Polish**.
 
+A couple of important post-v2 changes are already present and are tracked separately in `docs/UNPLANNED_FEATURES.md`: deterministic seeded room layouts are an owner-requested extension not specified by v2, while **Rearrange Rooms** is the plan's post-MVP Entity ability and is now implemented. The newer Barricade ability is also implemented. These should not be counted as missing v2 milestones. The separate note also lists future room templates, hazards and a layout validator as follow-on work.
+
 | Plan milestone / feature | Current repository evidence | Remaining work |
 |---|---|---|
 | **0–2: setup, solo Explorer, networking** | Vite/Phaser project, Pages workflows, movement/flashlight/fog, lobby and PeerJS host-authoritative multiplayer are present. | Continue real-device/network testing; PeerJS can still fail on restrictive networks. |
