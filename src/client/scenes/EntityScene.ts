@@ -800,8 +800,14 @@ export class EntityScene extends Phaser.Scene {
       const rows = Math.ceil(6 / columns);
       const dockTop = height - 80 - 8 - (rows * buttonHeight + (rows - 1) * 6);
       const buttonWidth = (width - 44 - (columns - 1) * 8) / columns;
+      const toggleIndex = 5;
+      const toggleRow = Math.floor(toggleIndex / columns);
+      const toggleColumn = toggleIndex % columns;
       this.upgradeToggleText.setOrigin(0, 0)
-        .setPosition(22 + 2 * (buttonWidth + 8), dockTop + 1 * (buttonHeight + 6))
+        .setPosition(
+          22 + toggleColumn * (buttonWidth + 8),
+          dockTop + toggleRow * (buttonHeight + 6)
+        )
         .setFontSize(compact ? 9 : 10).setFixedSize(buttonWidth, buttonHeight)
         .setWordWrapWidth(Math.max(90, buttonWidth - 18)).setAlign("center");
     }
