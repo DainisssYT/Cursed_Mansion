@@ -95,11 +95,7 @@ export class NetworkLobbyScene extends Phaser.Scene {
     } else {
       this.roomCode = "";
       this.updateJoinCodeDisplay();
-      this.statusText.setText(
-        this.mode === "join-entity"
-          ? "Join as the Entity. Type the four-letter room code, then press ENTER."
-          : "Join as an Explorer. Type the four-letter room code, then press ENTER."
-      );
+      this.statusText.setText("Enter the four-letter room code, then press ENTER. The host will assign your role.");
       this.input.keyboard?.on("keydown", this.handleJoinKeydown, this);
     }
   }
