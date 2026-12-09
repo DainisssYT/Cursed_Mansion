@@ -3413,22 +3413,30 @@ export class ExploreScene extends Phaser.Scene {
   }
 
   private updateHud(): void {
-    const seconds = Math.ceil(this.remainingMs / 1000), minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
+    const seconds = Math.ceil(this.remainingMs / 1000);
+    const minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
     const remainder = (seconds % 60).toString().padStart(2, "0");
     const relics = this.loot.filter((item) => item.kind === "relic" && item.state === "secured").length;
     const carried = this.carried ? this.carried.name : "Nothing";
     const shortCarry = carried.length > 19 ? carried.slice(0, 17) + "…" : carried;
     const mapCompact = this.mapOpen && this.scale.width < 400;
-    this.hud.setText("MANSION  " + minutes + ":" + remainder +
+    this.hud.setText(
+      "MANSION  " + minutes + ":" + remainder +
       "\n$" + this.money + "  ·  RELICS  " + relics + "/" + BALANCE.round.relicsToSecure +
       "\nCARRY  " + shortCarry +
-      "\nMED  " + this.bandages + " BANDAGE  ·  " + this.medkits + " KIT" +
-      (this.networkRoom && !mapCompact ? "\nROOM  " + this.networkRoom.roomCode + "  ·  " + this.networkPlayerCount + "/3" : "") +
-      "\nV  AMBIENCE  " + (this.ambientEnabled ? "ON" : "OFF"));
-    this.hudHealthText.setText(this.lifeState === LIFE_STATES.ALIVE
+      "\nMEDICAL  " + this.bandages + " BANDAGE  ·  " + this.medkits + " MEDKIT" +
+      (this.networkRoom && !mapCompact
+        ? "\nROOM  " + this.networkRoom.roomCode + "  ·  " + this.networkPlayerCount + "/3"
+        : "") +
+      "\nV  AMBIENCE  " + (this.ambientEnabled ? "ON" : "OFF")
+    );
+
+    const healthLabel = this.lifeState === LIFE_STATES.ALIVE
       ? "HP  " + Math.round(this.health) + "/" + BALANCE.explorer.maxHealth
-      : this.lifeState === LIFE_STATES.DOWNED ? "DOWNED  " + Math.ceil(this.downedMsRemaining / 1000) + "s"
-      : "RESPAWN  " + Math.ceil(this.respawnMsRemaining / 1000) + "s");
+      : this.lifeState === LIFE_STATES.DOWNED
+        ? "DOWNED  " + Math.ceil(this.downedMsRemaining / 1000) + "s"
+        : "RESPAWN  " + Math.ceil(this.respawnMsRemaining / 1000) + "s";
+    this.hudHealthText.setText(healthLabel);
     this.hudStaminaText.setText("STAMINA  " + Math.round(this.stamina) + "%  ·  " + this.lastMode.toUpperCase());
     const compact = this.scale.width < 600;
     this.drawHudBars(Math.min(this.scale.width - 20, compact ? (mapCompact ? 166 : 210) : 296), 10, 10);
