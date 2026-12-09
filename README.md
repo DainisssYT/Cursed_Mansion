@@ -6,7 +6,7 @@ A top-down 2D asymmetrical multiplayer horror game in development.
 
 The solo Explorer training run covers a 12-room, 4×3 mansion floor. Explore nine front-wing rooms, sell valuables at the van, unlock the three-room sealed wing, and recover both relics before time expires. Wall-clipped flashlight vision, fog, room discovery, stamina, item carrying/drop, and restart are implemented.
 
-Online rooms support up to three Explorers and one Entity. Explorers share host-authoritative movement, pickups/drops, van sales, gate purchases, health, downing, revives, and round results. At 0 HP an Explorer is downed for 40 seconds and can crawl; a teammate can hold R with a medkit for 4 seconds to revive them at 40 HP with 3 seconds of protection. If they bleed out, they return to the van after a 20-second delay at 50 HP. Bandages heal 30 HP over 2.5 seconds; medkits heal 60 HP. The Entity sees an overhead room map with noise traces, Echo Pulse marks, Influence, Dread, the noise-following Wisp, and haunted-furniture charges—but never live Explorer positions or inventory.
+Online rooms support up to three Explorers and one Entity. Explorers share host-authoritative movement, pickups/drops, van sales, gate purchases, health, downing, revives, and round results. At 0 HP an Explorer is downed for 40 seconds and can crawl; a teammate can hold R with a medkit for 4 seconds to revive them at 40 HP with 3 seconds of protection. If they bleed out, they return to the van after a 20-second delay at 50 HP. Bandages heal 30 HP over 2.5 seconds; medkits heal 60 HP. The Entity sees an overhead room map with noise traces, Echo Pulse marks, Influence, spendable and lifetime Dread, the noise-following Wisp, and haunted-furniture charges—but never live Explorer positions or inventory. Dread can be spent on one-time, match-only sidegrades: Lingering Echo (30 Dread, +50% noise lifetime), Wisp Haste (40 Dread, +30 Wisp speed), and Haunt Reach (35 Dread, +80 furniture charge length).
 
 ## Run locally
 
@@ -25,7 +25,7 @@ Run regression tests with npm test. Create a production build with npm run build
 3. In another browser or device, choose **Join as Explorer** or **Join as Entity**, type the code, and press Enter.
 4. The room supports up to three Explorers and one Entity. The host is always an Explorer and remains authoritative for the match. Rooms entered by any Explorer appear on the shared team map for every Explorer (press M).
 
-Online Explorer interactions are host-authoritative: press E to pick up or deposit, G to drop, B to buy the gate key, 1 to buy a $30 bandage, and 2 to buy a $90 medkit at the van. Hold H to channel a 30-HP bandage; press J to use a 60-HP medkit on yourself or a nearby injured teammate. Hold R near a downed teammate to revive with a medkit. The Entity uses Space / Echo Pulse (30 Influence) to mark the loudest recent noise, Q / Summon Wisp (40 Influence, unlocked at 80 Dread) to send a noise-following Wisp into the mansion, and F / Haunted Furniture (30 Influence, unlocked at 60 Dread) to telegraph a 1.2-second lane before a 30-damage charge. Noise traces and Echo marks are not live player markers. Peer-to-peer connections use PeerJS Cloud for signaling and may be blocked by some school, mobile, or corporate networks.
+Online Explorer interactions are host-authoritative: press E to pick up or deposit, G to drop, B to buy the gate key, 1 to buy a $30 bandage, and 2 to buy a $90 medkit at the van. Hold H to channel a 30-HP bandage; press J to use a 60-HP medkit on yourself or a nearby injured teammate. Hold R near a downed teammate to revive with a medkit. The Entity uses Space / Echo Pulse (30 Influence) to mark the loudest recent noise, Q / Summon Wisp (40 Influence, unlocked at 80 Dread) to send a noise-following Wisp into the mansion, and F / Haunted Furniture (30 Influence, unlocked at 60 Dread) to telegraph a 1.2-second lane before a 30-damage charge. Open the Entity upgrade panel with U; press 1, 2, or 3 (or click a row) to buy Lingering Echo (30 Dread), Wisp Haste (40 Dread), or Haunt Reach (35 Dread). Each upgrade can be purchased once per match; spendable Dread decreases, but lifetime Dread earned still counts toward ability unlocks. Noise traces and Echo marks are not live player markers. Peer-to-peer connections use PeerJS Cloud for signaling and may be blocked by some school, mobile, or corporate networks.
 
 ## Controls
 
@@ -45,6 +45,7 @@ Online Explorer interactions are host-authoritative: press E to pick up or depos
 - Space: Echo Pulse (Entity).
 - Q: Summon Wisp (Entity; 80 Dread unlock, 40 Influence).
 - F: Haunted Furniture (Entity; 60 Dread unlock, 30 Influence, 25-second cooldown).
+- U: open/close the Entity upgrade shop; 1 / 2 / 3 buy its three once-per-match Dread upgrades.
 - R: restart after the round ends.
 
 ## Assets

@@ -17,6 +17,12 @@ import { restartSceneIfEnded } from "../src/game/runLifecycle.js";
 import { getPressedNetworkActions } from "../src/game/networkActions.js";
 import { getEchoPulseTarget } from "../src/game/entitySignals.js";
 import {
+  createEntityProgressionState,
+  gainEntityDread,
+  getEntityUpgradeEffects,
+  purchaseEntityUpgrade
+} from "../src/game/entityProgression.js";
+import {
   canWispHit,
   createWispState,
   findNearestWispNoise,
@@ -350,7 +356,8 @@ test("network join and input messages are versioned and contain requests, not au
     up: true, down: false, left: false, right: false,
     sneak: false, sprint: true, interact: false, drop: true,
     flashlight: false, map: false, buy: false, entityPulse: false, summonWisp: false,
-    hauntFurniture: false, revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false
+    hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
+    revive: false, bandage: false, medkit: false, buyBandage: false, buyMedkit: false
   });
   assert.equal(isValidInputMessage({ ...input, x: 500, y: 300 }), false);
   assert.equal(isValidInputMessage({
@@ -596,14 +603,16 @@ test("network action keys are transmitted and rising edges only trigger each act
   const first = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {});
   assert.deepEqual(first, {
     interact: true, drop: true, buy: false, entityPulse: false, summonWisp: false,
-    hauntFurniture: false, medkit: false, buyBandage: false, buyMedkit: false
+    hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
+    medkit: false, buyBandage: false, buyMedkit: false
   });
   const held = getPressedNetworkActions({ interact: true, drop: true, buy: false }, {
     interact: true, drop: true, buy: false
   });
   assert.deepEqual(held, {
     interact: false, drop: false, buy: false, entityPulse: false, summonWisp: false,
-    hauntFurniture: false, medkit: false, buyBandage: false, buyMedkit: false, hauntFurniture: false
+    hauntFurniture: false, buyLingeringEcho: false, buyWispHaste: false, buyHauntReach: false,
+    medkit: false, buyBandage: false, buyMedkit: false, hauntFurniture: false
   });
 });
 
@@ -1184,7 +1193,7 @@ test("Entity Wisp summon request is an edge-triggered Entity-only input", async 
   assert.equal(input.keys.summonWisp, true);
   assert.equal(isValidInputMessage({ ...input, x: 999, y: 999 }), false);
   assert.ok(scene.includes("if (pressed.summonWisp) this.activateEntityWisp()"));
-  assert.ok(scene.includes("this.entityDread < BALANCE.entity.wispUnlockDread"));
+  assert.ok(scene.includes("this.entityProgression.dreadEarned < BALANCE.entity.wispUnlockDread"));
   assert.ok(scene.includes("this.entityInfluence < BALANCE.entity.wispInfluenceCost"));
   assert.ok(scene.includes("if (this.ended || this.networkMode !== \"host\" || !this.networkRoom) return;"));
   assert.ok(entity.includes("summonWisp: this.keys.summon.isDown"));
@@ -1463,4 +1472,191 @@ test("shared map discoveries are Explorer-only and reject invalid room indices o
   );
   assert.ok(!entitySnapshotBlock.includes("discoveredRooms"));
   assert.ok(scene.includes("Number(id) < ROOMS.length"));
+});
+
+
+test("Entity Dread tracks spendable and lifetime earned balances separately", () => {
+  let state = createEntityProgressionState();
+  assert.deepEqual(state, {
+    dread: 0,
+    dreadEarned: 0,
+    upgrades: { lingeringEcho: false, wispHaste: false, hauntReach: false }
+  });
+
+  state = gainEntityDread(state, 85);
+  assert.equal(state.dread, 85);
+  assert.equal(state.dreadEarned, 85);
+
+  const purchase = purchaseEntityUpgrade(state, "lingeringEcho", 30);
+  assert.equal(purchase.purchased, true);
+  assert.equal(purchase.state.dread, 55);
+  assert.equal(purchase.state.dreadEarned, 85);
+  assert.equal(purchase.state.upgrades.lingeringEcho, true);
+});
+
+test("Entity upgrades are one-time, spendable-Dread purchases with no match persistence", () => {
+  let state = gainEntityDread(createEntityProgressionState(), 100);
+
+  let purchase = purchaseEntityUpgrade(state, "wispHaste", 40);
+  assert.equal(purchase.purchased, true);
+  state = purchase.state;
+  assert.equal(state.dread, 60);
+  assert.equal(state.dreadEarned, 100);
+
+  purchase = purchaseEntityUpgrade(state, "wispHaste", 40);
+  assert.equal(purchase.purchased, false);
+  assert.equal(purchase.reason, "owned");
+  assert.equal(purchase.state.dread, 60);
+
+  purchase = purchaseEntityUpgrade(state, "hauntReach", 65);
+  assert.equal(purchase.purchased, false);
+  assert.equal(purchase.reason, "insufficient-dread");
+  assert.equal(purchase.state, state);
+
+  purchase = purchaseEntityUpgrade(state, "not-an-upgrade", 10);
+  assert.equal(purchase.purchased, false);
+  assert.equal(purchase.reason, "invalid");
+
+  const nextMatch = createEntityProgressionState();
+  assert.deepEqual(nextMatch.upgrades, {
+    lingeringEcho: false,
+    wispHaste: false,
+    hauntReach: false
+  });
+  assert.equal(nextMatch.dread, 0);
+  assert.equal(nextMatch.dreadEarned, 0);
+});
+
+test("Entity upgrade effects are exact, deterministic and separate from base stats", () => {
+  const base = getEntityUpgradeEffects(createEntityProgressionState(), {
+    lingeringEchoNoiseMultiplier: 1.5,
+    wispHasteSpeedBonus: 30,
+    hauntReachLengthBonus: 80
+  });
+  assert.deepEqual(base, {
+    noiseLifetimeMultiplier: 1,
+    wispSpeedBonus: 0,
+    hauntedFurnitureLengthBonus: 0
+  });
+
+  let state = gainEntityDread(createEntityProgressionState(), 105);
+  state = purchaseEntityUpgrade(state, "lingeringEcho", 30).state;
+  state = purchaseEntityUpgrade(state, "wispHaste", 40).state;
+  state = purchaseEntityUpgrade(state, "hauntReach", 35).state;
+  const boosted = getEntityUpgradeEffects(state, {
+    lingeringEchoNoiseMultiplier: 1.5,
+    wispHasteSpeedBonus: 30,
+    hauntReachLengthBonus: 80
+  });
+  assert.deepEqual(boosted, {
+    noiseLifetimeMultiplier: 1.5,
+    wispSpeedBonus: 30,
+    hauntedFurnitureLengthBonus: 80
+  });
+  assert.equal(state.dread, 0);
+  assert.equal(state.dreadEarned, 105);
+});
+
+test("Entity role snapshots expose only its own Dread progression and purchased upgrade flags", () => {
+  const entity = createRoleFilteredSnapshot({
+    sequence: 10,
+    serverTime: 5000,
+    remainingMs: 100_000,
+    rooms: [],
+    noiseDots: [],
+    entityResources: {
+      influence: 72,
+      influenceCap: 100,
+      dread: 25,
+      dreadEarned: 85,
+      lingeringEcho: true,
+      wispHaste: false,
+      hauntReach: true,
+      wispCooldownMsRemaining: 0,
+      hauntedFurnitureCooldownMsRemaining: 5000
+    },
+    players: [{ id: "explorer-secret", x: 123, y: 456, health: 1 }],
+    gameEnded: false
+  }, ROLES.ENTITY);
+
+  assert.deepEqual(entity.entityResources, {
+    influence: 72,
+    influenceCap: 100,
+    dread: 25,
+    dreadEarned: 85,
+    lingeringEcho: true,
+    wispHaste: false,
+    hauntReach: true,
+    wispCooldownMsRemaining: 0,
+    hauntedFurnitureCooldownMsRemaining: 5000
+  });
+  assert.equal("players" in entity, false);
+  assert.equal("visibleThreats" in entity, false);
+  assert.equal("loot" in entity, false);
+});
+
+test("Entity upgrade inputs are strict edge-triggered actions and cannot mutate state from the client", async () => {
+  const [protocol, actions, scene, entityScene] = await Promise.all([
+    readFile(new URL("../src/net/protocol.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/game/networkActions.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8")
+  ]);
+
+  const input = createInputMessage(60, {
+    buyLingeringEcho: true,
+    buyWispHaste: false,
+    buyHauntReach: true
+  });
+  assert.equal(isValidInputMessage(input), true);
+  assert.equal(input.keys.buyLingeringEcho, true);
+  assert.equal(input.keys.buyHauntReach, true);
+  assert.equal(isValidInputMessage({ ...input, keys: { ...input.keys, arbitrary: true } }), false);
+
+  const pressed = getPressedNetworkActions(input.keys, {});
+  assert.equal(pressed.buyLingeringEcho, true);
+  assert.equal(pressed.buyHauntReach, true);
+  assert.equal(getPressedNetworkActions(input.keys, input.keys).buyLingeringEcho, false);
+  assert.ok(actions.includes('"buyLingeringEcho"'));
+  assert.ok(protocol.includes('"buyLingeringEcho"'));
+  assert.ok(scene.includes('if (pressed.buyLingeringEcho) this.buyEntityUpgrade("lingeringEcho")'));
+  assert.ok(scene.includes('if (pressed.buyWispHaste) this.buyEntityUpgrade("wispHaste")'));
+  assert.ok(scene.includes('if (pressed.buyHauntReach) this.buyEntityUpgrade("hauntReach")'));
+  assert.ok(scene.includes('if (this.ended || this.networkMode !== "host" || !this.networkRoom) return;'));
+  assert.ok(scene.includes("purchaseEntityUpgradeState(this.entityProgression, key, costs[key])"));
+  assert.ok(entityScene.includes("U  ·  ENTITY UPGRADES"));
+  assert.ok(entityScene.includes("upgradeLingeringEcho: Phaser.Input.Keyboard.KeyCodes.ONE"));
+  assert.ok(entityScene.includes("private requestEntityUpgrade(key: EntityUpgradeKey): void"));
+  assert.ok(entityScene.includes("resources.dreadEarned"));
+});
+
+test("Entity gameplay thresholds use lifetime Dread while purchases spend the current Dread balance", async () => {
+  const scene = await readFile(new URL("../src/client/scenes/ExploreScene.ts", import.meta.url), "utf8");
+  const wispStart = scene.indexOf("private activateEntityWisp(): void");
+  const furnitureStart = scene.indexOf("private activateHauntedFurniture(): void");
+  const buyStart = scene.indexOf("private buyEntityUpgrade(key: EntityUpgradeKey): void");
+  assert.ok(scene.slice(wispStart, furnitureStart).includes("this.entityProgression.dreadEarned < BALANCE.entity.wispUnlockDread"));
+  assert.ok(scene.slice(furnitureStart, scene.indexOf("private updateHauntedFurnitureAttack", furnitureStart))
+    .includes("this.entityProgression.dreadEarned < BALANCE.entity.hauntedFurnitureUnlockDread"));
+  const purchaseMethod = scene.slice(buyStart, scene.indexOf("private getNoiseExpiryAt", buyStart));
+  assert.ok(purchaseMethod.includes("purchaseEntityUpgradeState(this.entityProgression, key, costs[key])"));
+  assert.ok(purchaseMethod.includes("this.entityProgression = purchase.state"));
+  assert.ok(scene.includes("BALANCE.entity.wispSpeed + this.getEntityUpgradeEffects().wispSpeedBonus"));
+  assert.ok(scene.includes("BALANCE.entity.hauntedFurnitureLength + this.getEntityUpgradeEffects().hauntedFurnitureLengthBonus"));
+  assert.ok(scene.includes("baseDurationMs * this.getEntityUpgradeEffects().noiseLifetimeMultiplier"));
+});
+
+
+test("Entity client resets Dread, upgrade ownership, cooldowns and noise UI state for a new room", async () => {
+  const source = await readFile(new URL("../src/client/scenes/EntityScene.ts", import.meta.url), "utf8");
+  const createStart = source.indexOf("create(data: EntitySceneData = {}): void");
+  const createEnd = source.indexOf("this.roomCode = this.networkRoom.roomCode", createStart);
+  const createSetup = source.slice(createStart, createEnd);
+  assert.ok(createSetup.includes("this.snapshotSequence = 0"));
+  assert.ok(createSetup.includes("this.dread = 0"));
+  assert.ok(createSetup.includes("this.dreadEarned = 0"));
+  assert.ok(createSetup.includes("this.upgrades = { lingeringEcho: false, wispHaste: false, hauntReach: false }"));
+  assert.ok(createSetup.includes("this.noiseDots = []"));
+  assert.ok(createSetup.includes("this.temporarySpots = []"));
+  assert.ok(createSetup.includes("this.upgradePanelOpen = false"));
 });
