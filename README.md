@@ -53,7 +53,7 @@ Online Explorer interactions are host-authoritative: press E to pick up or depos
 
 ## Assets
 
-The included Kenney Roguelike Indoors, Roguelike Characters, RPG Audio, Particle Pack, and Generic Items assets are CC0. Asset sources and licence notes are kept beside the assets in public/assets/kenney.
+The included Kenney Roguelike Indoors, Roguelike Characters, RPG Audio, Particle Pack, and Generic Items assets are CC0. Asset sources and licence notes are kept beside the assets in public/assets/kenney. See [the CC0 asset shortlist and polish gap audit](./docs/ASSET_RESEARCH.md) for additional relic, aura, sprint VFX and horror audio recommendations.
 
 ## Deployment
 
