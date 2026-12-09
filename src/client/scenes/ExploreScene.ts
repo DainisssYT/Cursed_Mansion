@@ -18,6 +18,7 @@ import { restartSceneIfEnded } from "../../game/runLifecycle.js";
 import { getDropPosition } from "../../game/lootDrop.js";
 import { getPressedNetworkActions } from "../../game/networkActions.js";
 import { getEchoPulseTarget } from "../../game/entitySignals.js";
+import { getNoiseCadence } from "../../game/noiseCadence.js";
 import { canWispHit, createWispState, findNearestWispNoise, getWispNextPosition, recordWispHit } from "../../game/wisp.js";
 import { getHauntedFurnitureLane, isWithinHauntedFurnitureSweep } from "../../game/hauntedFurniture.js";
 import {
@@ -126,6 +127,7 @@ interface NetworkRemotePlayer {
   targetX: number;
   targetY: number;
   nextNoiseAt: number;
+  noiseStartedAt: number | null;
   carriedItemId?: string;
 }
 
@@ -193,6 +195,7 @@ export class ExploreScene extends Phaser.Scene {
   private remainingMs = BALANCE.round.durationSeconds * 1000;
   private nextFootstepAt = 0;
   private nextNoiseAt = 0;
+  private localNoiseStartedAt: number | null = null;
   private messageUntil = 0;
   private ended = false;
   private won = false;
@@ -305,6 +308,7 @@ export class ExploreScene extends Phaser.Scene {
     this.remainingMs = BALANCE.round.durationSeconds * 1000;
     this.nextFootstepAt = 0;
     this.nextNoiseAt = 0;
+    this.localNoiseStartedAt = null;
     this.messageUntil = 0;
     this.ended = false;
     this.won = false;
@@ -1274,6 +1278,19 @@ export class ExploreScene extends Phaser.Scene {
       }
     }
 
+    const noisyMovement = moving &&
+      this.lifeState !== LIFE_STATES.RESPAWNING &&
+      this.stunMsRemaining <= 0 &&
+      !sneaking;
+    const noiseCadence = getNoiseCadence(
+      this.localNoiseStartedAt,
+      time,
+      noisyMovement,
+      sprinting,
+      BALANCE.audio
+    );
+    this.localNoiseStartedAt = noiseCadence.startedAt;
+
     if (moving && this.lifeState !== LIFE_STATES.RESPAWNING && this.stunMsRemaining <= 0) {
       const interval = sneaking ? BALANCE.audio.sneakStepMs : sprinting ? BALANCE.audio.sprintStepMs : BALANCE.audio.walkStepMs;
       if (time >= this.nextFootstepAt) {
@@ -1283,17 +1300,17 @@ export class ExploreScene extends Phaser.Scene {
           this.sound.play(key, { volume: BALANCE.audio.footstepVolume * (sprinting ? 1.5 : 1) });
         }
       }
+    }
 
-      if (!sneaking && time >= this.nextNoiseAt) {
-        this.noiseEvents.push({
-          x: this.player.x,
-          y: this.player.y,
-          intensity: sprinting ? 3 : 1,
-          createdAt: time,
-          expiresAt: this.getNoiseExpiryAt(time, sprinting ? 2400 : 1100)
-        });
-        this.nextNoiseAt = time + (sprinting ? 350 : 650);
-      }
+    if (noisyMovement && time >= this.nextNoiseAt) {
+      this.noiseEvents.push({
+        x: this.player.x,
+        y: this.player.y,
+        intensity: sprinting ? 3 : 1,
+        createdAt: time,
+        expiresAt: this.getNoiseExpiryAt(time, sprinting ? 2400 : 1100)
+      });
+      this.nextNoiseAt = time + noiseCadence.intervalMs;
     }
 
     if (Phaser.Input.Keyboard.JustDown(this.keys.flashlight)) {
@@ -1420,7 +1437,8 @@ export class ExploreScene extends Phaser.Scene {
       lastMode: "Walking",
       targetX: x,
       targetY: y,
-      nextNoiseAt: 0
+      nextNoiseAt: 0,
+      noiseStartedAt: null
     };
     this.remotePlayers.set(playerId, remote);
     return remote;
@@ -1487,7 +1505,17 @@ export class ExploreScene extends Phaser.Scene {
         remote.sprintLocked = staminaState.sprintLocked;
       }
 
-      if (moving && !respawning && !stunned && time >= remote.nextNoiseAt) {
+      const noisyMovement = moving && !respawning && !stunned && !sneaking;
+      const noiseCadence = getNoiseCadence(
+        remote.noiseStartedAt,
+        time,
+        noisyMovement,
+        sprinting,
+        BALANCE.audio
+      );
+      remote.noiseStartedAt = noiseCadence.startedAt;
+
+      if (noisyMovement && time >= remote.nextNoiseAt) {
         this.noiseEvents.push({
           x: sprite.x,
           y: sprite.y,
@@ -1495,7 +1523,7 @@ export class ExploreScene extends Phaser.Scene {
           createdAt: time,
           expiresAt: this.getNoiseExpiryAt(time, sprinting ? 2400 : 1100)
         });
-        remote.nextNoiseAt = time + (sprinting ? 350 : 650);
+        remote.nextNoiseAt = time + noiseCadence.intervalMs;
       }
 
       if (remote.lifeState === LIFE_STATES.ALIVE) {
@@ -2571,9 +2599,9 @@ export class ExploreScene extends Phaser.Scene {
       });
     }
 
-    const visibleThreats: Array<Record<string, unknown>> = [];
+    const entityThreats: Array<Record<string, unknown>> = [];
     if (this.entityWisp && this.entityWisp.expiresAt > time) {
-      visibleThreats.push({
+      entityThreats.push({
         id: this.entityWisp.id,
         kind: "wisp",
         x: this.entityWisp.x,
@@ -2584,7 +2612,7 @@ export class ExploreScene extends Phaser.Scene {
     }
     const furnitureAttack = this.hauntedFurnitureAttack;
     if (furnitureAttack && furnitureAttack.expiresAt > time) {
-      visibleThreats.push({
+      entityThreats.push({
         id: furnitureAttack.id,
         kind: "haunted-furniture",
         x: furnitureAttack.x,
@@ -2616,6 +2644,7 @@ export class ExploreScene extends Phaser.Scene {
         expiresAt: event.expiresAt
       })),
       temporarySpots: this.entityTemporarySpots.map((spot) => ({ ...spot })),
+      entityThreats,
       entityResources: {
         influence: this.entityInfluence,
         influenceCap: this.getEntityInfluenceCap(),
