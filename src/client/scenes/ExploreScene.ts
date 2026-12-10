@@ -47,6 +47,7 @@ import type { PeerRoom } from "../../net/peerRoom.js";
 import { withReadableTextPadding } from "../ui/textStyle.js";
 
 const FOG_TEXTURE_KEY = "explorer-vision-fog";
+const NETWORK_INPUT_STALE_MS = 1500;
 
 interface WallBounds {
   left: number;
@@ -1450,7 +1451,7 @@ export class ExploreScene extends Phaser.Scene {
 
     for (const remote of this.remotePlayers.values()) {
       const input = this.remotePlayerInputs.get(remote.id);
-      const keys = input && time - input.updatedAt <= 350 ? input.keys : {};
+      const keys = input && time - input.updatedAt <= NETWORK_INPUT_STALE_MS ? input.keys : {};
       const pressedActions = getPressedNetworkActions(keys, remote.keys);
       remote.keys = keys;
       this.updateRemoteHealth(remote, delta);
@@ -3388,7 +3389,7 @@ export class ExploreScene extends Phaser.Scene {
       "\nCARRYING  " + carriedName +
       "\nMEDICAL  " + this.bandages + " BANDAGE  ·  " + this.medkits + " MEDKIT" +
       (this.networkRoom
-        ? "\nONLINE  " + this.networkRoom.roomCode + "   " + this.networkPlayerCount + "/3 EXPLORERS"
+        ? "\nONLINE  " + this.networkRoom.roomCode + "   " + this.networkPlayerCount + "/4 EXPLORERS"
         : "")
     );
 
