@@ -1165,7 +1165,7 @@ test("Entity resource regeneration and Echo Pulse costs come from balance data",
 });
 
 
-test("a multiplayer room supports three Explorers and one separate Entity seat", async () => {
+test("a multiplayer room supports four Explorers and one separate Entity seat", async () => {
   FakePeer.peers.clear();
   const host = await PeerRoom.createHost({
     role: ROLES.EXPLORER,
@@ -1192,22 +1192,30 @@ test("a multiplayer room supports three Explorers and one separate Entity seat",
     peerFactory: (id) => new FakePeer(id)
   });
   assert.equal(host.assignEntity(entity.localPlayer.id), true);
+  const explorerFour = await PeerRoom.join({
+    roomCode: host.roomCode,
+    role: ROLES.EXPLORER,
+    displayName: "Explorer Four",
+    peerFactory: (id) => new FakePeer(id)
+  });
 
-  assert.equal(host.getPlayers().length, 4);
-  assert.equal(host.getPlayers().filter((player) => player.role === ROLES.EXPLORER).length, 3);
+  assert.equal(host.getPlayers().length, 5);
+  assert.equal(host.getPlayers().filter((player) => player.role === ROLES.EXPLORER).length, 4);
   assert.equal(host.getPlayers().filter((player) => player.role === ROLES.ENTITY).length, 1);
   assert.equal(entity.localPlayer.role, ROLES.ENTITY);
+  assert.equal(explorerFour.localPlayer.role, ROLES.EXPLORER);
 
   await assert.rejects(
     PeerRoom.join({
       roomCode: host.roomCode,
       role: ROLES.EXPLORER,
-      displayName: "Explorer Four",
+      displayName: "Extra Player",
       peerFactory: (id) => new FakePeer(id)
     }),
     /maximum number of players/
   );
 
+  explorerFour.close();
   entity.close();
   explorerThree.close();
   explorerTwo.close();
