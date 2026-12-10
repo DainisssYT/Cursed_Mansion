@@ -1,6 +1,6 @@
 export const NETWORK_PROTOCOL_VERSION = 1;
 export const ROOM_CODE_LENGTH = 4;
-export const MAX_EXPLORERS = 3;
+export const MAX_EXPLORERS = 4;
 export const ROLES = Object.freeze({
   EXPLORER: "explorer",
   ENTITY: "entity",
@@ -131,8 +131,7 @@ export function isValidJoinMessage(message) {
 export function assignAvailableRole(players, requestedRole) {
   const list = Array.isArray(players) ? players : [];
   if (requestedRole === ROLES.PENDING) {
-    // One host plus at most three guest candidates fits the existing four-seat
-    // architecture: one Entity and up to three Explorers including the host.
+    // Reserve up to five total seats: four Explorers (including the host) and one Entity.
     return list.length < MAX_EXPLORERS + 1 ? ROLES.PENDING : null;
   }
   if (!isRole(requestedRole)) return null;
