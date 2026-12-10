@@ -541,7 +541,14 @@ test("all joining seats start pending and the host assigns the Entity", () => {
   const players = [{ role: ROLES.EXPLORER }];
   assert.equal(assignAvailableRole(players, ROLES.PENDING), ROLES.PENDING);
   assert.equal(assignAvailableRole([...players, { role: ROLES.PENDING }, { role: ROLES.PENDING }], ROLES.PENDING), ROLES.PENDING);
-  assert.equal(assignAvailableRole([...players, { role: ROLES.PENDING }, { role: ROLES.PENDING }, { role: ROLES.PENDING }], ROLES.PENDING), null);
+  assert.equal(assignAvailableRole([...players, { role: ROLES.PENDING }, { role: ROLES.PENDING }, { role: ROLES.PENDING }], ROLES.PENDING), ROLES.PENDING);
+  assert.equal(assignAvailableRole([...players, { role: ROLES.PENDING }, { role: ROLES.PENDING }, { role: ROLES.PENDING }, { role: ROLES.PENDING }], ROLES.PENDING), null);
+  assert.equal(assignAvailableRole([
+    { role: ROLES.EXPLORER }, { role: ROLES.EXPLORER }, { role: ROLES.EXPLORER }, { role: ROLES.EXPLORER }
+  ], ROLES.EXPLORER), null);
+  assert.equal(assignAvailableRole([
+    { role: ROLES.EXPLORER }, { role: ROLES.EXPLORER }, { role: ROLES.EXPLORER }
+  ], ROLES.EXPLORER), ROLES.EXPLORER);
   assert.equal(assignAvailableRole(players, "observer"), null);
   assert.equal(isValidRoleAssignmentMessage(createRoleAssignmentMessage(ROLES.ENTITY)), true);
   assert.equal(isValidRoleAssignmentMessage(createRoleAssignmentMessage(ROLES.PENDING)), false);
@@ -871,6 +878,9 @@ test("host turns remote walking and sprinting into distinct noise strengths", as
   assert.ok(method.includes("intensity: sprinting ? 3 : 1"));
   assert.ok(method.includes("this.noiseEvents.push({"));
   assert.ok(method.includes("remote.nextNoiseAt = time + noiseCadence.intervalMs"));
+  assert.ok(source.includes("const NETWORK_INPUT_STALE_MS = 1500;"));
+  assert.ok(source.includes("time - input.updatedAt <= NETWORK_INPUT_STALE_MS ? input.keys : {}"));
+  assert.ok(source.includes('this.networkPlayerCount + "/4 EXPLORERS"'));
 });
 
 
